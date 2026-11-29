@@ -979,8 +979,23 @@ def test_calendar_buttons_lead_with_the_time_and_can_wrap() -> None:
     import research_desk_page as page
 
     source = (ROOT / "research_desk_page.py").read_text(encoding="utf-8")  # earlier tests replace page functions
-    assert "label = f\"{when} {_event_country_text(event)} · " in source
+    assert "label = f\"{when} {event.get('country') or ''} · " in source and "flag_key" in source
     assert "st-key-macro_event_" in page.MACRO_CSS and "white-space: normal" in page.MACRO_CSS
+
+
+def test_flags_are_pictures_not_emoji_where_html_is_allowed() -> None:
+    import research_desk_page as page
+
+    assert page.flag_code("\U0001F1EC\U0001F1E7") == "gb" and page.flag_code("\U0001F310") == "" and page.flag_code("") == ""
+    assert 'src="https://flagcdn.com/20x15/eu.png"' in page.flag_html("\U0001F1EA\U0001F1FA")
+    assert page.flag_html("\U0001F310") == "\U0001F310"
+    assert "flagcdn.com/20x15/ca.png" in page._event_country_html({"country": "CAD"}) and page._event_country_html({"country": "CAD"}).endswith("CAD")
+    assert page._event_country_html({"country": "XYZ"}) == "XYZ"
+    for code in ("us", "gb", "eu", "jp", "cn", "au", "nz", "ca", "ch"):
+        assert f'st-key-macro_event_{code}_' in page.MACRO_CSS
+    assert page.MACRO_CSS.rstrip().endswith("</style>")
+    card = page._strip_card(page.MACRO_INDICES[0], {"available": False}, False)
+    assert "flagcdn.com/20x15/de.png" in card
 
 
 def test_dark_and_light_style_the_top_bar_and_hero_pills_stay_readable() -> None:
@@ -1055,6 +1070,7 @@ if __name__ == "__main__":
     test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
+    test_flags_are_pictures_not_emoji_where_html_is_allowed()
     test_dark_and_light_style_the_top_bar_and_hero_pills_stay_readable()
     test_sub_pages_fold_the_calendar_and_keep_the_home_page_open()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()

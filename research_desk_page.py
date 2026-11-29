@@ -806,7 +806,7 @@ def render_event_detail() -> None:
     when_text = when.astimezone(LONDON).strftime("%a %d %b, %H:%M") if isinstance(when, datetime) else str(when or "")
     expected, reaction = event_notes(str(event.get("title") or ""))
     st.markdown("### 🔴 " + html.escape(str(event.get("title") or "")))
-    st.write(f"{when_text} · {_event_country_text(event)} · High impact")
+    st.markdown(f"{html.escape(when_text)} · {_event_country_html(event)} · High impact", unsafe_allow_html=True)
     cols = st.columns(3)
     cols[0].metric("Forecast", str(event.get("forecast") or "–"))
     cols[1].metric("Previous", str(event.get("previous") or "–"))
@@ -850,6 +850,34 @@ def _event_country_text(event: dict) -> str:
     return f"{flag} {code}".strip()
 
 
+def flag_code(flag: str) -> str:
+    """Two-letter lower-case country code for a flag emoji ('🇬🇧' -> 'gb'), or '' when it is not a country flag."""
+    letters = [chr(ord(ch) - 0x1F1E6 + ord("a")) for ch in (flag or "") if 0x1F1E6 <= ord(ch) <= 0x1F1FF]
+    return "".join(letters) if len(letters) == 2 else ""
+
+
+def flag_html(flag: str) -> str:
+    """A small flag picture. Windows draws flag emoji as letter pairs, so a picture is used wherever HTML is allowed."""
+    code = flag_code(flag)
+    if not code:
+        return html.escape(flag or "")
+    return f'<img class="md-flag" src="https://flagcdn.com/20x15/{code}.png" alt="" width="20" height="15" style="vertical-align:-2px;border-radius:2px">'
+
+
+def _event_country_html(event: dict) -> str:
+    code = str(event.get("country") or "")
+    return f"{flag_html(event_flag(event))} {html.escape(code)}".strip()
+
+
+FLAG_BUTTON_CSS = "".join(
+    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p::before {{ content: ""; display: inline-block; width: 20px; height: 15px; margin-right: 6px; '
+    f'vertical-align: -2px; border-radius: 2px; background: url(https://flagcdn.com/20x15/{flag_code(flag)}.png) center/cover no-repeat; }}\n'
+    for flag in sorted(set(EVENT_FLAGS.values()))
+    if flag_code(flag)
+)
+MACRO_CSS = MACRO_CSS.rsplit("</style>", 1)[0] + FLAG_BUTTON_CSS + "</style>\n"
+
+
 def render_calendar(calendar: dict | None, index_id: str | None = None, heading: bool = True) -> None:
     """Seven day columns of red-folder events, filtered by index if given."""
     if heading:
@@ -870,8 +898,9 @@ def render_calendar(calendar: dict | None, index_id: str | None = None, heading:
                 st.caption("Nothing red")
             for event in day["events"]:
                 when = event["date"].astimezone(LONDON).strftime("%H:%M")
-                label = f"{when} {_event_country_text(event)} · {event.get('title') or ''}"
-                if st.button(label, key=f"macro_event_{_event_key(event)}", width="stretch"):
+                label = f"{when} {event.get('country') or ''} · {event.get('title') or ''}"
+                flag_key = flag_code(event_flag(event)) or "x"
+                if st.button(label, key=f"macro_event_{flag_key}_{_event_key(event)}", width="stretch"):
                     st.session_state.macro_event = _event_key(event)
                     st.session_state.macro_calendar = calendar
                     st.rerun()
@@ -965,7 +994,7 @@ def _strip_card(item: dict, data: dict, active: bool) -> str:
     return (
         f'<div class="md-card{active_class}">'
         f'<div><a href="{href}" target="_self" style="text-decoration:none;color:inherit">'
-        f'<span class="md-card-name">{item["flag"]} {html.escape(label)}</span>'
+        f'<span class="md-card-name">{flag_html(item["flag"])} {html.escape(label)}</span>'
         f'<span class="md-card-change {change_class}">{html.escape(change)}</span></a></div>'
         f'<div class="md-pills">{pills}</div>{gauges}</div>'
     )
@@ -1659,7 +1688,7 @@ def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
     price_text = f"{price:,.1f}" if isinstance(price, (int, float)) else "—"
     st.markdown(
         f'<div class="md-hero" style="background:{item["gradient"]}">'
-        f'<span class="md-hero-flag">{item["flag"]} {item["id"].upper()}</span>'
+        f'<span class="md-hero-flag">{flag_html(item["flag"])} {item["id"].upper()}</span>'
         f'<h2>{html.escape(item["name"])}</h2>'
         f'<div class="md-hero-price">{price_text} {change}</div>'
         f'<div class="md-skyline" aria-hidden="true">▂▃▄▅▆▇█▇▆▅▄▃▂</div></div>',
