@@ -235,6 +235,10 @@ MACRO_CSS = """
 .md-card-name { font-weight: 700; font-size: 1.05rem; }
 .md-card-change { font-family: 'DM Mono', monospace; font-weight: 500; float: right; }
 .md-up { color: #15803d; } .md-down { color: #b42318; }
+[class*="st-key-macro_event_"] button { height: auto; min-height: 2.2rem; padding: 0.3rem 0.5rem; }
+[class*="st-key-macro_event_"] button p { white-space: normal; text-align: left; line-height: 1.25; font-size: 0.82rem; }
+.md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
+.md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
 .md-pills { display: flex; gap: 0.35rem; margin: 0.45rem 0; }
 .md-pill { flex: 1; text-align: center; font-size: 0.8rem; line-height: 1.3; padding: 0.35rem 0.2rem; border-radius: 6px; }
 .md-bull { background: rgba(21,128,61,0.12); color: #15803d; }
@@ -296,6 +300,7 @@ MACRO_THEME_CSS: dict[str, str] = {
     "Light": """
 <style>
 .stApp, [data-testid="stAppViewContainer"] { background: #f8fafc !important; color: #111827 !important; color-scheme: light; }
+[data-testid="stHeader"] { background: #f8fafc !important; } [data-testid="stHeader"] * { color: #374151 !important; }
 .stApp h1, .stApp h2, .stApp h3, [data-testid="stMarkdownContainer"] { color: #111827 !important; }
 .md-card { background: #ffffff !important; color: #111827 !important; border-color: rgba(17,24,39,0.15) !important; }
 .md-card a { color: #111827 !important; }
@@ -316,6 +321,7 @@ table.md-watchlist a { color: #1d4ed8 !important; } .md-remove { color: #6b7280 
     "Dark": """
 <style>
 .stApp, [data-testid="stAppViewContainer"] { background: #0f172a !important; color: #f1f5f9 !important; color-scheme: dark; }
+[data-testid="stHeader"] { background: #0f172a !important; } [data-testid="stHeader"] * { color: #e2e8f0 !important; }
 .stApp h1, .stApp h2, .stApp h3, [data-testid="stMarkdownContainer"] { color: #f1f5f9 !important; }
 .md-card { background: #1e293b !important; color: #f1f5f9 !important; border-color: rgba(241,245,249,0.18) !important; }
 .md-card a { color: #f1f5f9 !important; }
@@ -844,9 +850,10 @@ def _event_country_text(event: dict) -> str:
     return f"{flag} {code}".strip()
 
 
-def render_calendar(calendar: dict | None, index_id: str | None = None) -> None:
+def render_calendar(calendar: dict | None, index_id: str | None = None, heading: bool = True) -> None:
     """Seven day columns of red-folder events, filtered by index if given."""
-    st.markdown("## Red folder — next 7 days")
+    if heading:
+        st.markdown("## Red folder — next 7 days")
     if isinstance(calendar, dict) and not calendar.get("available"):
         st.caption("Economic calendar unavailable — the Forex Factory feed could not be read.")
         return
@@ -863,7 +870,7 @@ def render_calendar(calendar: dict | None, index_id: str | None = None) -> None:
                 st.caption("Nothing red")
             for event in day["events"]:
                 when = event["date"].astimezone(LONDON).strftime("%H:%M")
-                label = f"{event.get('title') or ''} · {when} · {_event_country_text(event)}"
+                label = f"{when} {_event_country_text(event)} · {event.get('title') or ''}"
                 if st.button(label, key=f"macro_event_{_event_key(event)}", width="stretch"):
                     st.session_state.macro_event = _event_key(event)
                     st.session_state.macro_calendar = calendar
@@ -872,6 +879,17 @@ def render_calendar(calendar: dict | None, index_id: str | None = None) -> None:
         st.caption("Next week's calendar feed was not available, so this list may end before the full 7 days. It retries automatically.")
     elif isinstance(calendar, dict) and calendar.get("stale"):
         st.caption("Showing the last saved copy of one weekly feed because the latest download failed. Times and numbers may be out of date.")
+
+
+def _calendar_expander_label(calendar: dict | None, index_id: str | None) -> str:
+    """'Red folder — next 7 days (4 events)' for the folded calendar."""
+    if not isinstance(calendar, dict) or not calendar.get("available"):
+        return "Red folder — next 7 days"
+    days = calendar_days(calendar)
+    if index_id is not None:
+        days = [{**day, "events": [e for e in day["events"] if index_id in affected_indices(e)]} for day in days]
+    count = sum(len(day["events"]) for day in days)
+    return f"Red folder — next 7 days ({count} event{'s' if count != 1 else ''})"
 
 
 def render_red_folder_list(calendar: dict | None, index_id: str) -> None:
@@ -977,7 +995,7 @@ def _load_breadth_parallel(data: dict[str, dict]) -> None:
             data[index_id]["breadth"] = breadth
 
 
-def render_strip_deferred(active_id: str | None = None):
+def render_strip_deferred(active_id: str | None = None, compact: bool = False):
     """Draw the five index cards at once, then fill in breadth later.
 
     Returns (data, finish). The cards show straight away with a loading
@@ -985,7 +1003,8 @@ def render_strip_deferred(active_id: str | None = None):
     same cards in place, so the calendar and watchlist below can draw first.
     """
     st.markdown(f'<h1 class="md-title"><a href="?theme={_theme_query_value(_current_theme())}" target="_self" style="text-decoration:none;color:inherit">Macro Desk</a></h1>', unsafe_allow_html=True)
-    st.caption("Live data from Yahoo Finance, Forex Factory and Google News. A figure stays blank when its source does not publish it.")
+    if not compact:
+        st.caption("Live data from Yahoo Finance, Forex Factory and Google News. A figure stays blank when its source does not publish it.")
     data = _load_indices_parallel()
     for item in MACRO_INDICES:
         data[item["id"]]["breadth"] = {"loading": True}
@@ -995,7 +1014,8 @@ def render_strip_deferred(active_id: str | None = None):
         slot.markdown(_macro_css(_current_theme()) + '<div class="md-strip">' + "".join(_strip_card(item, data[item["id"]], active_id == item["id"]) for item in MACRO_INDICES) + "</div>", unsafe_allow_html=True)
 
     draw()
-    st.caption("50MA: constituents above their 50-day moving average. Highs: constituents whose current session high exceeds the previous session's high. Click a card to open that index.")
+    if not compact:
+        st.caption("50MA: constituents above their 50-day moving average. Highs: constituents whose current session high exceeds the previous session's high. Click a card to open that index.")
 
     def finish() -> None:
         _load_breadth_parallel(data)
@@ -1199,24 +1219,39 @@ def cached_breadth_history(index_id: str) -> dict:
         return {}
 
 
-def build_breadth_figure(days: list[dict], theme: str):
-    """The three breadth shares over time as smoothed lines. None when there is too little to draw."""
+def build_breadth_figure(days: list[dict], theme: str, show_highs_lows: bool = False, window: int = 10):
+    """Breadth over time: share above the 50-day average as the main line, new highs and lows optional. None when there is too little."""
     import plotly.graph_objects as go
 
     if len(days) < 5:
         return None
     dark = theme == "Dark"
     fig = go.Figure()
-    for key, name, colour in (("above50", "Above 50-day MA", "#2563eb"), ("highs", "New highs", "#15803d"), ("lows", "New lows", "#b42318")):
-        line = breadth_history.trailing_average(breadth_history.percent_series(days, key))
-        fig.add_trace(go.Scatter(x=[p["date"] for p in line], y=[p["value"] for p in line], mode="lines", name=name, line=dict(width=2, color=colour)))
+    lines = [("above50", "Above 50-day MA", "#2563eb", 3)]
+    if show_highs_lows:
+        lines += [("highs", "New highs", "#15803d", 1.5), ("lows", "New lows", "#b42318", 1.5)]
+    for key, name, colour, width in lines:
+        line = breadth_history.trailing_average(breadth_history.percent_series(days, key), window)
+        fig.add_trace(go.Scatter(x=[p["date"] for p in line], y=[p["value"] for p in line], mode="lines", name=name, line=dict(width=width, color=colour)))
+    fig.add_hline(y=50, line=dict(width=1, color="#9ca3af", dash="dot"))
     fig.update_layout(height=240, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                       font=dict(color="#e5e7eb" if dark else "#1f2937"), legend=dict(orientation="h", y=-0.25),
                       yaxis=dict(range=[0, 100], title="% of constituents"), xaxis=dict(rangeslider=dict(visible=False)))
     return fig
 
 
-def _render_breadth_history(index_id: str) -> None:
+def breadth_steer_text(lead: dict, today_pct: float | None) -> str:
+    """One line for the breadth steer. Today's share leads, so it matches the gauge; the 5-day averages explain the direction."""
+    word = {"Rising": "Breadth rising", "Falling": "Breadth falling", "Steady": "Breadth steady"}[lead["label"]]
+    head = f"**{word}**"
+    if today_pct is not None:
+        head += f" — {today_pct:.0f}% above the 50-day average today."
+    else:
+        head += "."
+    return f"{head} The 5-day average is {lead['now']:.0f}%, {lead['change']:+.0f} points versus {lead['then']:.0f}% a month ago."
+
+
+def _render_breadth_history(index_id: str, today_pct: float | None = None) -> None:
     """Direction of breadth over the past month, with a chart of the saved daily history."""
     try:
         saved = cached_breadth_history(index_id)
@@ -1226,17 +1261,16 @@ def _render_breadth_history(index_id: str) -> None:
     if not days:
         st.caption("Breadth history is not available yet. It comes from a nightly job that has not saved anything for this index.")
         return
-    series = breadth_history.percent_series(days, "above50")
-    lead = breadth_history.steer(series)
+    lead = breadth_history.steer(breadth_history.percent_series(days, "above50"))
     if lead is None:
         st.caption("Not enough saved days yet to say which way breadth is moving.")
     else:
-        word = {"Rising": "Breadth rising", "Falling": "Breadth falling", "Steady": "Breadth steady"}[lead["label"]]
-        st.markdown(f"**{word}** — {lead['now']:.0f}% above the 50-day average, {lead['change']:+.0f} points versus a month ago ({lead['then']:.0f}%).")
-    fig = build_breadth_figure(days, _current_theme())
+        st.markdown(breadth_steer_text(lead, today_pct))
+    show = st.checkbox("Also show new highs and new lows", key=f"breadth_hl_{index_id}")
+    fig = build_breadth_figure(days, _current_theme(), show_highs_lows=show)
     if fig is not None:
         st.plotly_chart(fig, use_container_width=True, key=f"breadth_hist_{index_id}")
-    st.caption(f"Five-day averages, last {len(days)} sessions to {days[-1]['date']}. Uses today's constituent list for past days, so members that joined or left are ignored. Under 3 points of change counts as steady.")
+    st.caption(f"Ten-day averages, last {len(days)} sessions to {days[-1]['date']}. Uses today's constituent list for past days, so members that joined or left are ignored. Under 3 points of change counts as steady.")
 
 
 def _render_sentiment_card(subject: str, label: str, news_query: str | None = None, social_query: str | None = None) -> None:
@@ -1305,6 +1339,42 @@ def _render_social(subject: str, search: str) -> None:
             _post_line(f"{post.get('author')} · r/{post.get('subreddit')}", str(post.get("text") or ""), str(post.get("link") or ""))
 
 
+NEWS_MAX_DAYS = 14
+
+
+def _news_age_days(date_text, now: datetime | None = None) -> int | None:
+    """Whole days since a feed date such as 'Wed, 25 Nov 2026 08:00:00 GMT', or None when it cannot be read."""
+    from email.utils import parsedate_to_datetime
+
+    if not date_text:
+        return None
+    try:
+        when = parsedate_to_datetime(str(date_text))
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0, ((now or datetime.now(timezone.utc)) - when).days)
+
+
+def _age_text(days: int | None, fallback: str = "") -> str:
+    if days is None:
+        return fallback
+    return "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago"
+
+
+def recent_news(entries: list[dict], now: datetime | None = None) -> list[dict]:
+    """Headlines from the last NEWS_MAX_DAYS days, newest first. A headline with no readable date is kept, at the end."""
+    dated, undated = [], []
+    for entry in entries or []:
+        age = _news_age_days(entry.get("date"), now) if isinstance(entry, dict) else None
+        if age is None:
+            undated.append(entry)
+        elif age <= NEWS_MAX_DAYS:
+            dated.append((age, entry))
+    return [e for _, e in sorted(dated, key=lambda pair: pair[0])] + undated
+
+
 def _news_html(entries: list[dict]) -> str:
     """Headlines with a thumbnail when the feed published one."""
     blocks: list[str] = []
@@ -1313,7 +1383,8 @@ def _news_html(entries: list[dict]) -> str:
             continue
         title = html.escape(str(entry["title"]))
         url = html.escape(str(entry["url"]), quote=True)
-        meta = " · ".join(part for part in (str(entry.get("date") or ""), str(entry.get("source") or "")) if part)
+        age = _news_age_days(entry.get("date"))
+        meta = " · ".join(part for part in (_age_text(age, str(entry.get("date") or "")), str(entry.get("source") or "")) if part)
         image = entry.get("image") or entry.get("favicon")
         thumb = ""
         if isinstance(image, str) and image.startswith("https://"):
@@ -1521,6 +1592,59 @@ def _render_price_chart(info: dict, theme: str) -> None:
         st.caption("Price chart unavailable — no daily closes were published.")
 
 
+def _render_breadth_panel(index_id: str, info: dict) -> None:
+    """Underlying breadth: today's gauges with the steer and chart over time, and the first constituents beside them."""
+    st.markdown("## Underlying breadth")
+    breadth = info.get("breadth") or {}
+    if not breadth.get("ready"):
+        st.caption("Breadth unavailable — not enough constituent quotes were published to calculate it.")
+        return
+    listed = int(breadth.get("listed") or 0)
+    above = int(breadth.get("above50") or 0)
+    highs = int(breadth.get("new_highs") or 0)
+    lows = int(breadth.get("new_lows") or 0)
+    above_pct = (above / listed * 100) if listed else 0
+    high_pct = (highs / listed * 100) if listed else 0
+    low_pct = (lows / listed * 100) if listed else 0
+    left, right = st.columns(2)
+    with left:
+        st.markdown(f"Above 50-day MA <span class='md-breadth-num' style='float:right'>{above} / {listed}</span>", unsafe_allow_html=True)
+        st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{above_pct:.0f}%;background:#2563eb"></div></div>', unsafe_allow_html=True)
+        st.markdown(f"New highs vs previous day <span class='md-breadth-num' style='float:right'>{highs} / {listed}</span>", unsafe_allow_html=True)
+        st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{high_pct:.0f}%;background:#15803d"></div></div>', unsafe_allow_html=True)
+        st.markdown(f"New lows vs previous day <span class='md-breadth-num' style='float:right'>{lows} / {listed}</span>", unsafe_allow_html=True)
+        st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{low_pct:.0f}%;background:#b42318"></div></div>', unsafe_allow_html=True)
+        st.caption(f"Coverage: {breadth.get('measured')} of {listed} listed constituents measured. A constituent with no usable closes is left out of the counts.")
+    with right:
+        _render_breadth_history(index_id, above_pct if listed else None)
+    top = breadth.get("top") or []
+    if top:
+        st.markdown("**Top weights**")
+        st.caption("First constituents as listed by the source — index weights are not published by this source, so this is source order, not a weight ranking.")
+        rows = []
+        for entry in top:
+            rows.append({
+                "Constituent": entry.get("name") or entry.get("symbol"),
+                ">50MA?": _yes_no(entry.get("above50")),
+                "New high?": _yes_no(entry.get("new_high")),
+                "New low?": _yes_no(entry.get("new_low")),
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+
+def _render_news_block(item: dict) -> None:
+    st.markdown("## Recent news")
+    try:
+        news = recent_news(fetch_news_rss(f"{item['label']} {item['name']} market news") or [])
+    except Exception:
+        news = []
+    if not news:
+        st.caption(f"No headlines from the last {NEWS_MAX_DAYS} days, or the news feed is unavailable.")
+    else:
+        st.markdown(_news_html(news), unsafe_allow_html=True)
+        st.caption("Headlines come from the public news feed. A sentiment tag is not shown, because no news-score source is connected.")
+
+
 def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
     """One index on one page: hero, 5-year chart, sentiment and posts, seasonality, then news beside breadth. The red folder calendar stays at the top only."""
     item = INDEX_BY_ID[index_id]
@@ -1548,58 +1672,14 @@ def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
         unsafe_allow_html=True,
     )
     st.caption("Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish (spec section 4).")
+    _render_breadth_panel(index_id, info)
     left, right = st.columns(2)
     with left:
         _render_sentiment_card(index_id, item["label"], f"{item['label']} {item['name']} market news", item["label"])
     with right:
         _render_social(index_id, item["label"])
     _render_seasonality(item)
-    news_col, breadth_col = st.columns(2)
-    with news_col:
-        st.markdown("## Recent news")
-        try:
-            news = fetch_news_rss(f"{item['label']} {item['name']} market news") or []
-        except Exception:
-            news = []
-        if not news:
-            st.caption("News unavailable.")
-        else:
-            st.markdown(_news_html(news), unsafe_allow_html=True)
-            st.caption("Headlines come from the public news feed. A sentiment tag is not shown, because no news-score source is connected.")
-    with breadth_col:
-        st.markdown("## Underlying breadth")
-        breadth = info.get("breadth") or {}
-        if not breadth.get("ready"):
-            st.caption("Breadth unavailable — not enough constituent quotes were published to calculate it.")
-        else:
-            listed = int(breadth.get("listed") or 0)
-            above = int(breadth.get("above50") or 0)
-            highs = int(breadth.get("new_highs") or 0)
-            lows = int(breadth.get("new_lows") or 0)
-            above_pct = (above / listed * 100) if listed else 0
-            high_pct = (highs / listed * 100) if listed else 0
-            low_pct = (lows / listed * 100) if listed else 0
-            st.markdown(f"Above 50-day MA <span class='md-breadth-num' style='float:right'>{above} / {listed}</span>", unsafe_allow_html=True)
-            st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{above_pct:.0f}%;background:#2563eb"></div></div>', unsafe_allow_html=True)
-            st.markdown(f"New highs vs previous day <span class='md-breadth-num' style='float:right'>{highs} / {listed}</span>", unsafe_allow_html=True)
-            st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{high_pct:.0f}%;background:#15803d"></div></div>', unsafe_allow_html=True)
-            st.markdown(f"New lows vs previous day <span class='md-breadth-num' style='float:right'>{lows} / {listed}</span>", unsafe_allow_html=True)
-            st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{low_pct:.0f}%;background:#b42318"></div></div>', unsafe_allow_html=True)
-            st.caption(f"Coverage: {breadth.get('measured')} of {listed} listed constituents measured. A constituent with no usable closes is left out of the counts.")
-            _render_breadth_history(index_id)
-            top = breadth.get("top") or []
-            if top:
-                st.markdown("**Top weights**")
-                st.caption("First constituents as listed by the source — index weights are not published by this source, so this is source order, not a weight ranking.")
-                rows = []
-                for entry in top:
-                    rows.append({
-                        "Constituent": entry.get("name") or entry.get("symbol"),
-                        ">50MA?": _yes_no(entry.get("above50")),
-                        "New high?": _yes_no(entry.get("new_high")),
-                        "New low?": _yes_no(entry.get("new_low")),
-                    })
-                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    _render_news_block(item)
 
 
 # ---------------------------------------------------------------------------
@@ -2176,14 +2256,14 @@ def _render_stock_page(ticker: str) -> None:
         _render_social(ticker, "$" + ticker)
     st.markdown("### Recent news")
     try:
-        news = fetch_news_rss(f"{ticker} {row.get('name') or ''} stock") or []
+        news = recent_news(fetch_news_rss(f"{ticker} {row.get('name') or ''} stock") or [])
     except Exception:
         news = []
     if news:
         st.markdown(_news_html(news), unsafe_allow_html=True)
         st.caption("Headlines come from the public news feed. A sentiment tag is not shown, because no news-score source is connected.")
     else:
-        st.caption("News unavailable.")
+        st.caption(f"No headlines from the last {NEWS_MAX_DAYS} days, or the news feed is unavailable.")
     _render_insider_block(ticker)
     _render_government_block(ticker)
 
@@ -2419,7 +2499,8 @@ def render_macro_desk() -> None:
     stock = _requested_stock()
     # Top first: the index cards draw straight away, breadth fills in last, and the
     # calendar and watchlist draw in between instead of waiting for it.
-    data, finish_strip = render_strip_deferred(active_id=index_id)
+    on_home = index_id is None and stock is None and _requested_view() != "insiders"
+    data, finish_strip = render_strip_deferred(active_id=index_id, compact=not on_home)
     if index_id is not None:
         finish_strip()  # the index page reads breadth from this load
     try:
@@ -2427,7 +2508,12 @@ def render_macro_desk() -> None:
     except Exception:
         calendar = {"events": [], "available": False, "partial": False}
     render_event_detail()
-    render_calendar(calendar, index_id=index_id)
+    if on_home:
+        render_calendar(calendar, index_id=index_id)
+    else:
+        # Sub-pages open on their own content; the week's red folder is one click away.
+        with st.expander(_calendar_expander_label(calendar, index_id), expanded=False):
+            render_calendar(calendar, index_id=index_id, heading=False)
     if stock is not None:
         _render_stock_page(stock)
         finish_strip()

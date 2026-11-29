@@ -524,7 +524,8 @@ def test_breadth_table_says_yes_or_no_and_index_page_has_no_red_folder_list() ->
     body = inspect.getsource(page.render_index_page)
     assert "\u25cf" not in body and "\u25cb" not in body
     assert "render_red_folder_list" not in body
-    assert "news_col, breadth_col = st.columns" in body
+    # Breadth now sits under the chart and trend pills, before sentiment; news is full width after seasonality.
+    assert body.index("_render_breadth_panel(") < body.index("_render_sentiment_card(") < body.index("_render_news_block(")
 
 
 def test_one_search_box_suggests_symbols_as_you_type() -> None:
@@ -678,7 +679,7 @@ def test_watchlist_delete_is_a_link_at_the_end_of_each_row_and_removes_the_stock
         saved = __import__("builtins").__dict__.setdefault("_wl_saved", [])
         page.load_watchlist_cache = lambda path=None: {"added": {"NVDA": snap("NVDA"), "SAP": snap("SAP")}}
         page.save_watchlist_cache = lambda payload, path=None: saved.append(sorted(payload["added"]))
-        page.render_strip_deferred = lambda active_id=None: ({}, lambda: None)
+        page.render_strip_deferred = lambda active_id=None, compact=False: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
         page.render_calendar = lambda *a, **k: None
         page.render_event_detail = lambda *a, **k: None
@@ -766,7 +767,7 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
         import research_desk_page as page
 
         page.load_watchlist_cache = lambda path=None: {"added": {}}
-        page.render_strip_deferred = lambda active_id=None: ({}, lambda: None)
+        page.render_strip_deferred = lambda active_id=None, compact=False: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
         page.render_calendar = lambda *a, **k: None
         page.render_event_detail = lambda *a, **k: None
@@ -931,7 +932,9 @@ def test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history() -> Non
 
     days = [{"date": f"2026-10-{(i % 28) + 1:02d}" if i < 28 else f"2026-11-{(i % 28) + 1:02d}", "n": 100, "above50": 30 + i, "highs": 10, "lows": 20 - i // 4} for i in range(40)]
     fig = page.build_breadth_figure(days, "Dark")
-    assert fig is not None and [t.name for t in fig.data] == ["Above 50-day MA", "New highs", "New lows"]
+    assert fig is not None and [t.name for t in fig.data] == ["Above 50-day MA"]
+    both = page.build_breadth_figure(days, "Light", show_highs_lows=True)
+    assert [t.name for t in both.data] == ["Above 50-day MA", "New highs", "New lows"]
     assert page.build_breadth_figure(days[:3], "Light") is None
     page.cached_breadth_history.clear()
     original = page.cached_breadth_history
@@ -941,17 +944,63 @@ def test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history() -> Non
 
         def body():
             import research_desk_page as p
-            p._render_breadth_history("us100")
+            p._render_breadth_history("us100", 47.0)
 
         at = AppTest.from_function(body, default_timeout=30).run()
         assert not at.exception
         text = " ".join(m.value for m in at.markdown)
-        assert "Breadth rising" in text and "above the 50-day average" in text
+        assert "Breadth rising" in text and "47% above the 50-day average today" in text and "5-day average is" in text
         page.cached_breadth_history = lambda index_id: {}
         at = AppTest.from_function(body, default_timeout=30).run()
         assert not at.exception and "not available yet" in " ".join(c.value for c in at.caption)
     finally:
         page.cached_breadth_history = original
+
+
+def test_news_is_capped_at_14_days_and_shows_age() -> None:
+    import research_desk_page as page
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    items = [
+        {"title": "old", "url": "https://x/1", "date": "Mon, 17 Aug 2026 07:00:00 GMT"},
+        {"title": "recent", "url": "https://x/2", "date": "Fri, 27 Nov 2026 22:46:02 GMT"},
+        {"title": "today", "url": "https://x/3", "date": "Sun, 29 Nov 2026 07:33:00 GMT"},
+        {"title": "undated", "url": "https://x/4", "date": None},
+    ]
+    kept = page.recent_news(items, now)
+    assert [e["title"] for e in kept] == ["today", "recent", "undated"]
+    assert page._age_text(0) == "today" and page._age_text(1) == "yesterday" and page._age_text(3) == "3 days ago"
+    assert page._age_text(None, "raw") == "raw"
+
+
+def test_calendar_buttons_lead_with_the_time_and_can_wrap() -> None:
+    import inspect
+    import research_desk_page as page
+
+    source = (ROOT / "research_desk_page.py").read_text(encoding="utf-8")  # earlier tests replace page functions
+    assert "label = f\"{when} {_event_country_text(event)} · " in source
+    assert "st-key-macro_event_" in page.MACRO_CSS and "white-space: normal" in page.MACRO_CSS
+
+
+def test_dark_and_light_style_the_top_bar_and_hero_pills_stay_readable() -> None:
+    import research_desk_page as page
+
+    assert "stHeader" in page.MACRO_THEME_CSS["Dark"] and "#0f172a" in page.MACRO_THEME_CSS["Dark"].split("stHeader")[1][:60]
+    assert "stHeader" in page.MACRO_THEME_CSS["Light"]
+    assert ".md-hero .md-up" in page.MACRO_CSS and ".md-hero .md-down" in page.MACRO_CSS
+
+
+def test_sub_pages_fold_the_calendar_and_keep_the_home_page_open() -> None:
+    import inspect
+    import research_desk_page as page
+
+    body = inspect.getsource(page.render_macro_desk)
+    assert "on_home" in body and "st.expander(_calendar_expander_label" in body
+    assert "compact=not on_home" in body
+    cal = {"available": True, "events": [], "partial": False}
+    assert page._calendar_expander_label(cal, None).endswith("(0 events)")
+    assert page._calendar_expander_label({"available": False}, None) == "Red folder — next 7 days"
 
 
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
@@ -1004,5 +1053,9 @@ if __name__ == "__main__":
     test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state()
     test_sentiment_card_draws_a_52_week_line_from_saved_history()
     test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
+    test_news_is_capped_at_14_days_and_shows_age()
+    test_calendar_buttons_lead_with_the_time_and_can_wrap()
+    test_dark_and_light_style_the_top_bar_and_hero_pills_stay_readable()
+    test_sub_pages_fold_the_calendar_and_keep_the_home_page_open()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")
