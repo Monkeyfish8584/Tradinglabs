@@ -240,6 +240,10 @@ MACRO_CSS = """
 .md-missing { background: rgba(128,128,128,0.15); color: #666; }
 .md-gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 0.35rem; }
 .md-gauge-label { display: block; font-size: 0.68rem; color: #666; line-height: 1.2; }
+.md-skeleton { opacity: 0.7; animation: md-pulse 1.4s ease-in-out infinite; }
+.md-skeleton-bar { height: 6px; margin-top: 0.35rem; border-radius: 3px; animation: md-pulse 1.4s ease-in-out infinite; }
+@keyframes md-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) { .md-skeleton, .md-skeleton-bar { animation: none; } }
 .md-gauge-num { display: block; font-family: 'DM Mono', monospace; font-weight: 500; font-size: 0.72rem; line-height: 1.2; white-space: nowrap; }
 .md-gauge-track { height: 5px; border-radius: 3px; background: rgba(128,128,128,0.25); margin: 0.15rem 0 0; overflow: hidden; }
 .md-gauge-fill { height: 100%; border-radius: 3px; }
@@ -916,7 +920,9 @@ def _strip_card(item: dict, data: dict, active: bool) -> str:
         change_class = "md-up" if (data.get("change_pct") or 0) >= 0 else "md-down"
         pills = _pill("W", data.get("weekly_trend")) + _pill("D", data.get("daily_trend")) + _pill("4H", data.get("four_hour_trend"))
         breadth = data.get("breadth") or {}
-        if breadth.get("ready"):
+        if breadth.get("loading"):
+            gauges = '<div class="md-gauge-label md-skeleton">Loading breadth…</div><div class="md-gauge-track md-skeleton-bar"></div>'
+        elif breadth.get("ready"):
             listed = int(breadth.get("listed") or 0)
             above = int(breadth.get("above50") or 0)
             highs = int(breadth.get("new_highs") or 0)
@@ -945,29 +951,64 @@ def _strip_card(item: dict, data: dict, active: bool) -> str:
     )
 
 
+def _load_indices_parallel() -> dict[str, dict]:
+    def one(item: dict) -> tuple[str, dict]:
+        try:
+            return item["id"], cached_index_data(item["id"])
+        except Exception:
+            return item["id"], {"id": item["id"], "available": False}
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        return dict(pool.map(one, MACRO_INDICES))
+
+
+def _load_breadth_parallel(data: dict[str, dict]) -> None:
+    """Breadth is slow (one quote per constituent), so the five indices load side by side and are cached for 30 minutes."""
+    def one(item: dict) -> tuple[str, dict]:
+        try:
+            return item["id"], cached_breadth(item["id"])
+        except Exception:
+            return item["id"], {"ready": False}
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for index_id, breadth in pool.map(one, MACRO_INDICES):
+            data[index_id]["breadth"] = breadth
+
+
+def render_strip_deferred(active_id: str | None = None):
+    """Draw the five index cards at once, then fill in breadth later.
+
+    Returns (data, finish). The cards show straight away with a loading
+    bar where breadth goes. Calling finish() loads breadth and redraws the
+    same cards in place, so the calendar and watchlist below can draw first.
+    """
+    st.markdown(f'<h1 class="md-title"><a href="?theme={_theme_query_value(_current_theme())}" target="_self" style="text-decoration:none;color:inherit">Macro Desk</a></h1>', unsafe_allow_html=True)
+    st.caption("Live data from Yahoo Finance, Forex Factory and Google News. A figure stays blank when its source does not publish it.")
+    data = _load_indices_parallel()
+    for item in MACRO_INDICES:
+        data[item["id"]]["breadth"] = {"loading": True}
+    slot = st.empty()
+
+    def draw() -> None:
+        slot.markdown(_macro_css(_current_theme()) + '<div class="md-strip">' + "".join(_strip_card(item, data[item["id"]], active_id == item["id"]) for item in MACRO_INDICES) + "</div>", unsafe_allow_html=True)
+
+    draw()
+    st.caption("50MA: constituents above their 50-day moving average. Highs: constituents whose current session high exceeds the previous session's high. Click a card to open that index.")
+
+    def finish() -> None:
+        _load_breadth_parallel(data)
+        draw()
+
+    return data, finish
+
+
 def render_strip(active_id: str | None = None) -> dict:
     """Five index cards in a row, with W/D/4H pills and breadth gauges.
 
     Returns {index_id: data} so the index page can reuse the same load.
     """
-    st.markdown(f'<h1 class="md-title"><a href="?theme={_theme_query_value(_current_theme())}" target="_self" style="text-decoration:none;color:inherit">Macro Desk</a></h1>', unsafe_allow_html=True)
-    st.caption("Live data from Yahoo Finance, Forex Factory and Google News. A figure stays blank when its source does not publish it.")
-    data: dict[str, dict] = {}
-    with st.spinner("Loading indices…"):
-        for item in MACRO_INDICES:
-            try:
-                data[item["id"]] = cached_index_data(item["id"])
-            except Exception:
-                data[item["id"]] = {"id": item["id"], "available": False}
-    # Breadth is slow (one quote per constituent), so load it only for the
-    # strip's gauges and cache it for 30 minutes.
-    for item in MACRO_INDICES:
-        try:
-            data[item["id"]]["breadth"] = cached_breadth(item["id"])
-        except Exception:
-            data[item["id"]]["breadth"] = {"ready": False}
-    st.markdown(_macro_css(_current_theme()) + '<div class="md-strip">' + "".join(_strip_card(item, data[item["id"]], active_id == item["id"]) for item in MACRO_INDICES) + "</div>", unsafe_allow_html=True)
-    st.caption("50MA: constituents above their 50-day moving average. Highs: constituents whose current session high exceeds the previous session's high. Click a card to open that index.")
+    data, finish = render_strip_deferred(active_id)
+    finish()
     return data
 
 
@@ -1479,7 +1520,7 @@ def _hydrate_watchlist() -> None:
         return
     cached = load_watchlist_cache()
     added = cached.get("added") or {}
-    remote = watchlist_store.read_remote()
+    remote = None if added else watchlist_store.read_remote()
     if not added and remote:
         # The app restarted and lost its local copy: rebuild from the saved ticker list.
         def one(ticker: str):
@@ -1491,7 +1532,7 @@ def _hydrate_watchlist() -> None:
         with ThreadPoolExecutor(max_workers=6) as pool:
             added = {t: snap for t, snap in pool.map(one, remote) if snap}
     st.session_state.macro_added = added
-    st.session_state.macro_synced = remote if remote is not None else (list(added) if added else None)
+    st.session_state.macro_synced = remote
     st.session_state.macro_sentiment = cached.get("sentiment") if isinstance(cached.get("sentiment"), dict) else {}
     st.session_state.macro_auto_sentiment = cached.get("auto_sentiment") if isinstance(cached.get("auto_sentiment"), dict) else {}
     st.session_state.macro_hydrated = True
@@ -1568,13 +1609,19 @@ except Exception:  # the plain search box below is the fallback
     st_searchbox = None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_symbol_search(text: str) -> list[dict]:
+    """Yahoo symbol search, remembered per query so retyping or backspacing is instant."""
+    return search_symbols(text)
+
+
 def _suggest_symbols(query: str) -> list[tuple[str, str]]:
     """Suggestions for the one search box: (label shown, ticker returned)."""
-    text = (query or "").strip()
+    text = (query or "").strip().lower()
     if len(text) < 2:
         return []
     try:
-        results = search_symbols(text)
+        results = _cached_symbol_search(text)
     except Exception:
         return []
     options = []
@@ -1675,20 +1722,35 @@ def _remove_ticker(ticker: str) -> None:
     _remember_watchlist()
 
 
+def _search_box_body() -> None:
+    kwargs = {"rerun_scope": "fragment"} if hasattr(st, "fragment") else {}
+    picked = st_searchbox(
+        _suggest_symbols,
+        placeholder="Add a stock — start typing a name or ticker, e.g. Nvid",
+        key="macro_add_box",
+        clear_on_submit=True,
+        debounce=300,
+        **kwargs,
+    )
+    if picked and picked != st.session_state.get("macro_last_picked"):
+        st.session_state.macro_last_picked = picked
+        before = set(st.session_state.get("macro_added") or {})
+        _add_ticker(str(picked))
+        if set(st.session_state.get("macro_added") or {}) != before:
+            st.toast(f"Added {picked}")
+            st.rerun()  # whole page, so the new stock appears in the table
+    elif not picked:
+        st.session_state.macro_last_picked = None
+
+
+# Typing reruns only this box, not the whole page, which is what made search slow.
+_search_box = st.fragment(_search_box_body) if hasattr(st, "fragment") else _search_box_body
+
+
 def _render_watchlist() -> None:
     st.markdown("## Watchlist")
     if st_searchbox is not None:
-        picked = st_searchbox(
-            _suggest_symbols,
-            placeholder="Add a stock — start typing a name or ticker, e.g. Nvid",
-            key="macro_add_box",
-            clear_on_submit=True,
-        )
-        if picked and picked != st.session_state.get("macro_last_picked"):
-            st.session_state.macro_last_picked = picked
-            _add_ticker(str(picked))
-        elif not picked:
-            st.session_state.macro_last_picked = None
+        _search_box()
     else:
         query = st.text_input("Add a stock — search by ticker or company name", placeholder="NVDA, SAP, Shell…", key="macro_add_search")
         if st.button("Search", key="macro_add_search_button"):
@@ -1711,60 +1773,67 @@ def _render_watchlist() -> None:
     rows = [_watchlist_row(snapshot) for snapshot in added.values()]
     rows.sort(key=lambda row: str(row.get("ticker") or ""))
     us_tickers = tuple(sorted({str(row.get("ticker") or "") for row in rows if sec_symbol(str(row.get("ticker") or ""))}))
+    header = "<tr><th>Stock</th><th>Price</th><th>Analyst target</th><th>50MA</th><th>200MA</th><th>Weekly</th><th>Daily</th><th>Fwd P/E</th><th>Sentiment</th><th></th></tr>"
+    def _table(insider_by_ticker: dict) -> str:
+        body_rows: list[str] = []
+        for row in rows:
+            ticker = str(row.get("ticker") or "")
+            symbol = _currency_symbol(row.get("currency"))
+            price = _money(row.get("price"), symbol) or "—"
+            if row.get("target") is not None:
+                target = _money(row.get("target"), symbol) or "—"
+                upside_text = _percent(row.get("upside"), 1, signed=True) or ""
+                upside_class = "md-up" if (row.get("upside") or 0) >= 0 else "md-down"
+                target_cell = f"{target}<br><span class='{upside_class}'>{html.escape(upside_text)}</span>"
+            else:
+                target_cell = "—"
+            def above_below(value: bool | None) -> str:
+                if value is None:
+                    return "—"
+                return '<span class="md-up">Above</span>' if value else '<span class="md-down">Below</span>'
+            def bull_bear(value: str | None) -> str:
+                if value == "Bullish":
+                    return '<span class="md-up">Bullish</span>'
+                if value == "Bearish":
+                    return '<span class="md-down">Bearish</span>'
+                return "—"
+            forward_value = row.get("forward_pe")
+            forward_pe = f"{forward_value:.1f}x" if isinstance(forward_value, (int, float)) and forward_value > 0 else "n/m"
+            parent = f" · {row['parent']}" if row.get("parent") else ""
+            sentiment_view_row = _sentiment_for(ticker)  # saved days only; fills in when the stock or index page is opened
+            if sentiment_view_row["score"] is None:
+                sentiment_cell = "—"
+            else:
+                sentiment_cell = _signed_points(sentiment_view_row["score"])
+                if sentiment_view_row["change"] is not None:
+                    arrow = "▲" if sentiment_view_row["change"] >= 0 else "▼"
+                    sentiment_cell += f" {arrow} {abs(sentiment_view_row['change']):.0f}"
+            buying = ""
+            filing = insider_by_ticker.get(ticker) or {}
+            if (filing.get("summary") or {}).get("insider_buying"):
+                buying = "<br><span class='md-up'>Insider buying</span>"
+            stock_href = _link_with_theme("stock=" + urllib.parse.quote(ticker))
+            remove_href = _link_with_theme("remove=" + urllib.parse.quote(ticker))
+            body_rows.append(
+                f"<tr><td><a href='{stock_href}' target='_self'><strong>{html.escape(ticker)}</strong></a><br>"
+                f"{html.escape(str(row.get('name') or ''))}{html.escape(parent)}{buying}</td>"
+                f"<td class='md-mono'>{price}</td><td class='md-mono'>{target_cell}</td>"
+                f"<td>{above_below(row.get('above50'))}</td><td>{above_below(row.get('above200'))}</td>"
+                f"<td>{bull_bear(row.get('weekly'))}</td><td>{bull_bear(row.get('daily'))}</td>"
+                f"<td class='md-mono'>{forward_pe}</td><td class='md-mono'>{html.escape(sentiment_cell)}</td>"
+                f"<td><a class='md-remove' href='{remove_href}' target='_self' title='Remove {html.escape(ticker)} from the watchlist' aria-label='Remove {html.escape(ticker)}'>✕</a></td></tr>"
+            )
+        return _macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist">{header}{"".join(body_rows)}</table></div>'
+
+    # The table draws at once; the SEC insider-buying flags are added when they arrive.
+    slot = st.empty()
+    slot.markdown(_table({}), unsafe_allow_html=True)
     try:
         insider_by_ticker = cached_insider_batch(us_tickers, _london_today().isoformat()) if us_tickers else {}
     except Exception:
         insider_by_ticker = {}
-    header = "<tr><th>Stock</th><th>Price</th><th>Analyst target</th><th>50MA</th><th>200MA</th><th>Weekly</th><th>Daily</th><th>Fwd P/E</th><th>Sentiment</th><th></th></tr>"
-    body_rows: list[str] = []
-    for row in rows:
-        ticker = str(row.get("ticker") or "")
-        symbol = _currency_symbol(row.get("currency"))
-        price = _money(row.get("price"), symbol) or "—"
-        if row.get("target") is not None:
-            target = _money(row.get("target"), symbol) or "—"
-            upside_text = _percent(row.get("upside"), 1, signed=True) or ""
-            upside_class = "md-up" if (row.get("upside") or 0) >= 0 else "md-down"
-            target_cell = f"{target}<br><span class='{upside_class}'>{html.escape(upside_text)}</span>"
-        else:
-            target_cell = "—"
-        def above_below(value: bool | None) -> str:
-            if value is None:
-                return "—"
-            return '<span class="md-up">Above</span>' if value else '<span class="md-down">Below</span>'
-        def bull_bear(value: str | None) -> str:
-            if value == "Bullish":
-                return '<span class="md-up">Bullish</span>'
-            if value == "Bearish":
-                return '<span class="md-down">Bearish</span>'
-            return "—"
-        forward_value = row.get("forward_pe")
-        forward_pe = f"{forward_value:.1f}x" if isinstance(forward_value, (int, float)) and forward_value > 0 else "n/m"
-        parent = f" · {row['parent']}" if row.get("parent") else ""
-        sentiment_view_row = _sentiment_for(ticker)  # saved days only; fills in when the stock or index page is opened
-        if sentiment_view_row["score"] is None:
-            sentiment_cell = "—"
-        else:
-            sentiment_cell = _signed_points(sentiment_view_row["score"])
-            if sentiment_view_row["change"] is not None:
-                arrow = "▲" if sentiment_view_row["change"] >= 0 else "▼"
-                sentiment_cell += f" {arrow} {abs(sentiment_view_row['change']):.0f}"
-        buying = ""
-        filing = insider_by_ticker.get(ticker) or {}
-        if (filing.get("summary") or {}).get("insider_buying"):
-            buying = "<br><span class='md-up'>Insider buying</span>"
-        stock_href = _link_with_theme("stock=" + urllib.parse.quote(ticker))
-        remove_href = _link_with_theme("remove=" + urllib.parse.quote(ticker))
-        body_rows.append(
-            f"<tr><td><a href='{stock_href}' target='_self'><strong>{html.escape(ticker)}</strong></a><br>"
-            f"{html.escape(str(row.get('name') or ''))}{html.escape(parent)}{buying}</td>"
-            f"<td class='md-mono'>{price}</td><td class='md-mono'>{target_cell}</td>"
-            f"<td>{above_below(row.get('above50'))}</td><td>{above_below(row.get('above200'))}</td>"
-            f"<td>{bull_bear(row.get('weekly'))}</td><td>{bull_bear(row.get('daily'))}</td>"
-            f"<td class='md-mono'>{forward_pe}</td><td class='md-mono'>{html.escape(sentiment_cell)}</td>"
-            f"<td><a class='md-remove' href='{remove_href}' target='_self' title='Remove {html.escape(ticker)} from the watchlist' aria-label='Remove {html.escape(ticker)}'>✕</a></td></tr>"
-        )
-    st.markdown(_macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist">{header}{"".join(body_rows)}</table></div>', unsafe_allow_html=True)
+    if any(((v or {}).get('summary') or {}).get('insider_buying') for v in insider_by_ticker.values()):
+        slot.markdown(_table(insider_by_ticker), unsafe_allow_html=True)
     st.caption("Click a stock to open its page. Or select an index above for its chart, news, red folder events and constituents.")
     if SHOW_X_SENTIMENT:
         _render_x_import()
@@ -2205,21 +2274,27 @@ def render_macro_desk() -> None:
     st.markdown(MACRO_THEME_CSS[theme], unsafe_allow_html=True)
     index_id = _requested_index()
     stock = _requested_stock()
+    # Top first: the index cards draw straight away, breadth fills in last, and the
+    # calendar and watchlist draw in between instead of waiting for it.
+    data, finish_strip = render_strip_deferred(active_id=index_id)
+    if index_id is not None:
+        finish_strip()  # the index page reads breadth from this load
     try:
         calendar = cached_red_folder()
     except Exception:
         calendar = {"events": [], "available": False, "partial": False}
-    data = render_strip(active_id=index_id)
     render_event_detail()
     render_calendar(calendar, index_id=index_id)
     if stock is not None:
         _render_stock_page(stock)
+        finish_strip()
         return
     if index_id is not None:
         render_index_page(index_id, data, calendar)
         return
     if _requested_view() == "insiders":
         _render_insiders_page()
+        finish_strip()
         return
     st.markdown(f"[Insider and government buys →]({_link_with_theme('view=insiders')})")
     _render_watchlist()
@@ -2227,9 +2302,10 @@ def render_macro_desk() -> None:
         "Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish. "
         "Breadth and trends are recalculated at most every 5 minutes for indices and every 30 minutes for breadth. "
         "Red-folder events are high-impact only, from the Forex Factory calendar, in UK time. "
-        "Watchlist names you add, and X sentiment you save, stay on this running app until it restarts. They are not written back to the repo. "
+        "Watchlist names are saved to GitHub when a token is set in the app secrets, so they survive a restart. "
         "Sentiment is an input, not a recommendation to trade."
     )
+    finish_strip()
 
 
 # Backwards-compatible name: app.py used to import render_research_desk.

@@ -46,7 +46,7 @@ def read_remote(http=None):
             payload = http("GET", RAW_URL, None, None)
         else:
             req = urllib.request.Request(RAW_URL, headers={"User-Agent": "tradinglabs-macro-desk"})
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=5) as r:
                 payload = json.loads(r.read().decode())
         return clean(payload.get("tickers"))
     except Exception:

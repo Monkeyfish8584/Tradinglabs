@@ -530,6 +530,7 @@ def test_one_search_box_suggests_symbols_as_you_type() -> None:
 
     original = page.search_symbols
     try:
+        page._cached_symbol_search.clear()
         page.search_symbols = lambda q, getter=None: [{"symbol": "NVDA", "name": "NVIDIA Corporation"}, {"symbol": "", "name": "skip"}]
         assert page._suggest_symbols("Nvid") == [("NVDA \u2014 NVIDIA Corporation", "NVDA")]
         assert page._suggest_symbols("N") == []
@@ -537,9 +538,16 @@ def test_one_search_box_suggests_symbols_as_you_type() -> None:
         def boom(q, getter=None):
             raise RuntimeError("down")
 
+        page._cached_symbol_search.clear()
         page.search_symbols = boom
         assert page._suggest_symbols("Nvid") == []
+        # the same query is remembered, so retyping it does not hit Yahoo again
+        calls = []
+        page.search_symbols = lambda q, getter=None: calls.append(q) or [{"symbol": "AAPL", "name": "Apple"}]
+        page._cached_symbol_search.clear()
+        assert page._suggest_symbols("Appl") == page._suggest_symbols("APPL ") and len(calls) == 1
     finally:
+        page._cached_symbol_search.clear()
         page.search_symbols = original
 
 
@@ -668,7 +676,7 @@ def test_watchlist_delete_is_a_link_at_the_end_of_each_row_and_removes_the_stock
         saved = __import__("builtins").__dict__.setdefault("_wl_saved", [])
         page.load_watchlist_cache = lambda path=None: {"added": {"NVDA": snap("NVDA"), "SAP": snap("SAP")}}
         page.save_watchlist_cache = lambda payload, path=None: saved.append(sorted(payload["added"]))
-        page.render_strip = lambda active_id=None: {}
+        page.render_strip_deferred = lambda active_id=None: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
         page.render_calendar = lambda *a, **k: None
         page.render_event_detail = lambda *a, **k: None
@@ -756,7 +764,7 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
         import research_desk_page as page
 
         page.load_watchlist_cache = lambda path=None: {"added": {}}
-        page.render_strip = lambda active_id=None: {}
+        page.render_strip_deferred = lambda active_id=None: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
         page.render_calendar = lambda *a, **k: None
         page.render_event_detail = lambda *a, **k: None
@@ -851,6 +859,45 @@ def test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_fa
         os.environ.pop(key, None)
 
 
+def test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state() -> None:
+    import research_desk_page as page
+
+    card = page._strip_card(page.MACRO_INDICES[0], {"available": True, "change_pct": 0.5, "breadth": {"loading": True}}, False)
+    assert "Loading breadth" in card and "md-skeleton" in card
+
+    from streamlit.testing.v1 import AppTest
+
+    def app() -> None:
+        import os, sys, time
+
+        sys.path.insert(0, os.environ["TL_ROOT"])
+        import importlib
+        import streamlit as st
+        import research_desk_page as page
+
+        importlib.reload(page)  # earlier checks replaced some functions on the module
+        calls: list[str] = []
+        page.load_watchlist_cache = lambda path=None: {"added": {}}
+        page.cached_index_data = lambda i: calls.append("index") or {"id": i, "available": True, "change_pct": 0.1, "weekly_trend": "Bullish", "daily_trend": "Bullish", "four_hour_trend": "Bearish"}
+        page.cached_breadth = lambda i: calls.append("breadth") or {"ready": True, "listed": 10, "above50": 6, "new_highs": 1, "new_lows": 0}
+        page.cached_red_folder = lambda *a, **k: calls.append("calendar") or {"events": [], "available": True, "partial": False}
+        page.render_calendar = lambda *a, **k: calls.append("calendar drawn")
+        page._render_watchlist = lambda: calls.append("watchlist drawn")
+        page.render_macro_desk()
+        st.write("order=" + ",".join(dict.fromkeys(calls)))
+
+    import os
+
+    os.environ["TL_ROOT"] = str(ROOT)
+    at = AppTest.from_function(app)
+    at.run(timeout=60)
+    assert not at.exception
+    order = [m.value for m in at.markdown if m.value.startswith("order=")][0]
+    assert order == "order=index,calendar,calendar drawn,watchlist drawn,breadth", order
+    html_all = " ".join(m.value for m in at.markdown)
+    assert "6/10" in html_all and "Loading breadth" not in html_all  # the final cards have real breadth
+
+
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
     from research_desk_page import MACRO_THEME_CSS
 
@@ -898,5 +945,6 @@ if __name__ == "__main__":
     test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
     test_red_folder_events_show_a_flag_for_their_country()
     test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_failure()
+    test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")
