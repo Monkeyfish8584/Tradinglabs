@@ -912,6 +912,34 @@ def test_sentiment_card_draws_a_52_week_line_from_saved_history() -> None:
     assert set(merged) == {"2026-11-01", "2026-11-02"}
 
 
+def test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history() -> None:
+    import research_desk_page as page
+
+    days = [{"date": f"2026-10-{(i % 28) + 1:02d}" if i < 28 else f"2026-11-{(i % 28) + 1:02d}", "n": 100, "above50": 30 + i, "highs": 10, "lows": 20 - i // 4} for i in range(40)]
+    fig = page.build_breadth_figure(days, "Dark")
+    assert fig is not None and [t.name for t in fig.data] == ["Above 50-day MA", "New highs", "New lows"]
+    assert page.build_breadth_figure(days[:3], "Light") is None
+    page.cached_breadth_history.clear()
+    original = page.cached_breadth_history
+    try:
+        page.cached_breadth_history = lambda index_id: {"days": days}
+        from streamlit.testing.v1 import AppTest
+
+        def body():
+            import research_desk_page as p
+            p._render_breadth_history("us100")
+
+        at = AppTest.from_function(body, default_timeout=30).run()
+        assert not at.exception
+        text = " ".join(m.value for m in at.markdown)
+        assert "Breadth rising" in text and "above the 50-day average" in text
+        page.cached_breadth_history = lambda index_id: {}
+        at = AppTest.from_function(body, default_timeout=30).run()
+        assert not at.exception and "not available yet" in " ".join(c.value for c in at.caption)
+    finally:
+        page.cached_breadth_history = original
+
+
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
     from research_desk_page import MACRO_THEME_CSS
 
@@ -961,5 +989,6 @@ if __name__ == "__main__":
     test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_failure()
     test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state()
     test_sentiment_card_draws_a_52_week_line_from_saved_history()
+    test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")

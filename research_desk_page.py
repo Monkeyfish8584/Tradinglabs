@@ -64,6 +64,7 @@ import streamlit as st
 import house_trades
 import insider_views
 import sentiment_history
+import breadth_history
 import watchlist_store
 
 from macro_desk_insights import (
@@ -1181,6 +1182,63 @@ def build_sentiment_figure(series: list[dict], theme: str):
     return fig
 
 
+BREADTH_DATA_URL = "https://raw.githubusercontent.com/Monkeyfish8584/tradinglabs/breadth-data/breadth_history.json"
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_breadth_history(index_id: str) -> dict:
+    """The nightly job's daily breadth for one index, or {} when it cannot be read."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(BREADTH_DATA_URL, headers={"User-Agent": "tradinglabs-macro-desk"})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        return (data.get("indices") or {}).get(index_id) or {} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def build_breadth_figure(days: list[dict], theme: str):
+    """The three breadth shares over time as smoothed lines. None when there is too little to draw."""
+    import plotly.graph_objects as go
+
+    if len(days) < 5:
+        return None
+    dark = theme == "Dark"
+    fig = go.Figure()
+    for key, name, colour in (("above50", "Above 50-day MA", "#2563eb"), ("highs", "New highs", "#15803d"), ("lows", "New lows", "#b42318")):
+        line = breadth_history.trailing_average(breadth_history.percent_series(days, key))
+        fig.add_trace(go.Scatter(x=[p["date"] for p in line], y=[p["value"] for p in line], mode="lines", name=name, line=dict(width=2, color=colour)))
+    fig.update_layout(height=240, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color="#e5e7eb" if dark else "#1f2937"), legend=dict(orientation="h", y=-0.25),
+                      yaxis=dict(range=[0, 100], title="% of constituents"), xaxis=dict(rangeslider=dict(visible=False)))
+    return fig
+
+
+def _render_breadth_history(index_id: str) -> None:
+    """Direction of breadth over the past month, with a chart of the saved daily history."""
+    try:
+        saved = cached_breadth_history(index_id)
+    except Exception:
+        saved = {}
+    days = saved.get("days") or []
+    if not days:
+        st.caption("Breadth history is not available yet. It comes from a nightly job that has not saved anything for this index.")
+        return
+    series = breadth_history.percent_series(days, "above50")
+    lead = breadth_history.steer(series)
+    if lead is None:
+        st.caption("Not enough saved days yet to say which way breadth is moving.")
+    else:
+        word = {"Rising": "Breadth rising", "Falling": "Breadth falling", "Steady": "Breadth steady"}[lead["label"]]
+        st.markdown(f"**{word}** — {lead['now']:.0f}% above the 50-day average, {lead['change']:+.0f} points versus a month ago ({lead['then']:.0f}%).")
+    fig = build_breadth_figure(days, _current_theme())
+    if fig is not None:
+        st.plotly_chart(fig, use_container_width=True, key=f"breadth_hist_{index_id}")
+    st.caption(f"Five-day averages, last {len(days)} sessions to {days[-1]['date']}. Uses today's constituent list for past days, so members that joined or left are ignored. Under 3 points of change counts as steady.")
+
+
 def _render_sentiment_card(subject: str, label: str, news_query: str | None = None, social_query: str | None = None) -> None:
     """Today's score from news headlines and Bluesky/Reddit posts, and the saved 30-day line."""
     view = _live_sentiment(subject, news_query or f"{label} stock market", social_query or label)
@@ -1528,6 +1586,7 @@ def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
             st.markdown(f"New lows vs previous day <span class='md-breadth-num' style='float:right'>{lows} / {listed}</span>", unsafe_allow_html=True)
             st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{low_pct:.0f}%;background:#b42318"></div></div>', unsafe_allow_html=True)
             st.caption(f"Coverage: {breadth.get('measured')} of {listed} listed constituents measured. A constituent with no usable closes is left out of the counts.")
+            _render_breadth_history(index_id)
             top = breadth.get("top") or []
             if top:
                 st.markdown("**Top weights**")

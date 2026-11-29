@@ -1,0 +1,43 @@
+name: Breadth history nightly
+on:
+  schedule:
+    - cron: "10 22 * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: breadth-nightly
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: pip install -r requirements.txt
+      - name: Get existing data (if any)
+        run: |
+          mkdir -p work
+          if git ls-remote --exit-code --heads origin breadth-data >/dev/null 2>&1; then
+            git fetch origin breadth-data
+            git show origin/breadth-data:breadth_history.json > work/breadth_history.json
+          fi
+      - name: Recompute breadth history
+        env:
+          DATA_FILE: work/breadth_history.json
+        run: python3 scripts/breadth_nightly.py
+      - name: Publish data branch
+        run: |
+          cp work/breadth_history.json /tmp/breadth_history.json
+          git config user.name "breadth-bot"
+          git config user.email "breadth-bot@users.noreply.github.com"
+          git checkout --orphan breadth-data-new
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/breadth_history.json breadth_history.json
+          git add breadth_history.json
+          git commit -qm "Breadth history $(date -u +%F)"
+          git push -f origin breadth-data-new:breadth-data
