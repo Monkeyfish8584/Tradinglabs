@@ -801,6 +801,15 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
     assert any("view=insiders" in m.value for m in at3.markdown)
 
 
+def test_red_folder_events_show_a_flag_for_their_country() -> None:
+    import research_desk_page as page
+
+    assert page.event_flag({"country": "USD"}) == "🇺🇸" and page.event_flag({"country": "gbp"}) == "🇬🇧"
+    assert page.event_flag({"country": "EUR"}) == "🇪🇺" and page.event_flag({"country": "XYZ"}) == ""
+    assert page._event_country_text({"country": "JPY"}) == "🇯🇵 JPY" and page._event_country_text({"country": "XYZ"}) == "XYZ"
+    assert page._event_country_text({}) == ""
+
+
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
     from research_desk_page import MACRO_THEME_CSS
 
@@ -846,5 +855,6 @@ if __name__ == "__main__":
     test_watchlist_delete_is_a_link_at_the_end_of_each_row_and_removes_the_stock()
     test_house_trades_table_shows_matches_coverage_and_the_unavailable_state()
     test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
+    test_red_folder_events_show_a_flag_for_their_country()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")

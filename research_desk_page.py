@@ -793,7 +793,7 @@ def render_event_detail() -> None:
     when_text = when.astimezone(LONDON).strftime("%a %d %b, %H:%M") if isinstance(when, datetime) else str(when or "")
     expected, reaction = event_notes(str(event.get("title") or ""))
     st.markdown("### 🔴 " + html.escape(str(event.get("title") or "")))
-    st.write(f"{when_text} · {event.get('country') or ''} · High impact")
+    st.write(f"{when_text} · {_event_country_text(event)} · High impact")
     cols = st.columns(3)
     cols[0].metric("Forecast", str(event.get("forecast") or "–"))
     cols[1].metric("Previous", str(event.get("previous") or "–"))
@@ -818,6 +818,25 @@ def render_event_detail() -> None:
         st.rerun()
 
 
+# Forex Factory labels each event with a currency code in its "country" field.
+# Flag per code; EUR is the euro area, so it gets the EU flag, not one member state.
+EVENT_FLAGS = {
+    "USD": "🇺🇸", "GBP": "🇬🇧", "EUR": "🇪🇺", "JPY": "🇯🇵", "CNY": "🇨🇳", "AUD": "🇦🇺",
+    "NZD": "🇳🇿", "CAD": "🇨🇦", "CHF": "🇨🇭", "ALL": "🌐",
+}
+
+
+def event_flag(event: dict) -> str:
+    """Flag for the country or currency an event comes from; empty when unknown."""
+    return EVENT_FLAGS.get(str(event.get("country") or "").strip().upper(), "")
+
+
+def _event_country_text(event: dict) -> str:
+    code = str(event.get("country") or "")
+    flag = event_flag(event)
+    return f"{flag} {code}".strip()
+
+
 def render_calendar(calendar: dict | None, index_id: str | None = None) -> None:
     """Seven day columns of red-folder events, filtered by index if given."""
     st.markdown("## Red folder — next 7 days")
@@ -837,7 +856,7 @@ def render_calendar(calendar: dict | None, index_id: str | None = None) -> None:
                 st.caption("Nothing red")
             for event in day["events"]:
                 when = event["date"].astimezone(LONDON).strftime("%H:%M")
-                label = f"{event.get('title') or ''} · {when} · {event.get('country') or ''}"
+                label = f"{event.get('title') or ''} · {when} · {_event_country_text(event)}"
                 if st.button(label, key=f"macro_event_{_event_key(event)}", width="stretch"):
                     st.session_state.macro_event = _event_key(event)
                     st.session_state.macro_calendar = calendar
@@ -862,7 +881,7 @@ def render_red_folder_list(calendar: dict | None, index_id: str) -> None:
         return
     for event in mine:
         when = event["date"].astimezone(LONDON).strftime("%a %d %b, %H:%M") if isinstance(event.get("date"), datetime) else ""
-        if st.button(f"{event.get('title') or ''} — {when} · {event.get('country') or ''}", key=f"macro_list_event_{_event_key(event)}", width="stretch"):
+        if st.button(f"{event.get('title') or ''} — {when} · {_event_country_text(event)}", key=f"macro_list_event_{_event_key(event)}", width="stretch"):
             st.session_state.macro_event = _event_key(event)
             st.session_state.macro_calendar = calendar
             st.rerun()
