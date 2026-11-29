@@ -241,6 +241,8 @@ MACRO_CSS = """
 [class*="st-key-macro_event_"] button p { white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
+.md-logo { position: relative; display: inline-block; vertical-align: middle; margin-right: 8px; border-radius: 6px; overflow: hidden; background: #cbd5e1; color: #475569; font-weight: 700; text-align: center; flex: none; }
+.md-logo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #ffffff; border-radius: 6px; }
 .md-pills { display: flex; gap: 0.35rem; margin: 0.45rem 0; }
 .md-pill { flex: 1; text-align: center; font-size: 0.8rem; line-height: 1.3; padding: 0.35rem 0.2rem; border-radius: 6px; }
 .md-bull { background: rgba(21,128,61,0.12); color: #15803d; }
@@ -850,6 +852,21 @@ def _event_country_text(event: dict) -> str:
     code = str(event.get("country") or "")
     flag = event_flag(event)
     return f"{flag} {code}".strip()
+
+
+LOGO_URL = "https://financialmodelingprep.com/image-stock/{symbol}.png"
+
+
+def logo_html(ticker: str, size: int = 22) -> str:
+    """A small company logo for a ticker. A grey tile with the first letter sits behind the picture, so a missing logo still leaves a tidy mark."""
+    symbol = urllib.parse.quote(str(ticker or "").strip().upper(), safe=".-")
+    if not symbol:
+        return ""
+    letter = html.escape(symbol[:1])
+    return (
+        f'<span class="md-logo" style="width:{size}px;height:{size}px;line-height:{size}px;font-size:{max(10, size // 2)}px">{letter}'
+        f'<img src="{html.escape(LOGO_URL.format(symbol=symbol), quote=True)}" alt="" width="{size}" height="{size}" loading="lazy" referrerpolicy="no-referrer"></span>'
+    )
 
 
 def flag_code(flag: str) -> str:
@@ -2042,8 +2059,9 @@ def _render_watchlist() -> None:
             stock_href = _link_with_theme("stock=" + urllib.parse.quote(ticker))
             remove_href = _link_with_theme("remove=" + urllib.parse.quote(ticker))
             body_rows.append(
-                f"<tr><td><a href='{stock_href}' target='_self'><strong>{html.escape(ticker)}</strong></a><br>"
-                f"{html.escape(str(row.get('name') or ''))}{html.escape(parent)}{buying}</td>"
+                f"<tr><td><div style='display:flex;align-items:center'>{logo_html(ticker, 30)}<div>"
+                f"<a href='{stock_href}' target='_self'><strong>{html.escape(ticker)}</strong></a><br>"
+                f"{html.escape(str(row.get('name') or ''))}{html.escape(parent)}{buying}</div></div></td>"
                 f"<td class='md-mono'>{price}</td><td class='md-mono'>{target_cell}</td>"
                 f"<td>{above_below(row.get('above50'))}</td><td>{above_below(row.get('above200'))}</td>"
                 f"<td>{bull_bear(row.get('weekly'))}</td><td>{bull_bear(row.get('daily'))}</td>"
@@ -2283,7 +2301,7 @@ def _render_stock_page(ticker: str) -> None:
     name = html.escape(str(row.get("name") or ticker))
     st.markdown(
         f'<div class="md-hero" style="background:{gradient}">'
-        f"<h2>{name} ({html.escape(ticker)})</h2>"
+        f'<h2 style="display:flex;align-items:center">{logo_html(ticker, 36)}<span>{name} ({html.escape(ticker)})</span></h2>'
         f'<div class="md-hero-price">{html.escape(price)} · analyst target {html.escape(target)} ({html.escape(upside)}) · fwd P/E {html.escape(forward)}</div>'
         f'<div class="md-pills">{_above_pill(row.get("above50"), "50MA")} {_above_pill(row.get("above200"), "200MA")} {_tone_pill(row.get("weekly"))} Weekly {_tone_pill(row.get("daily"))} Daily</div>'
         f"</div>",

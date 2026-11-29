@@ -965,6 +965,18 @@ def test_constituent_names_show_their_ticker_inline() -> None:
     assert page._name_with_ticker("Adobe Inc.", None) == "Adobe Inc."
 
 
+def test_company_logos_use_the_ticker_and_keep_a_letter_fallback() -> None:
+    import research_desk_page as page
+
+    tile = page.logo_html("nvda", 30)
+    assert "financialmodelingprep.com/image-stock/NVDA.png" in tile and ">N<img" in tile and 'width="30"' in tile
+    assert page.logo_html("") == "" and page.logo_html(None) == ""
+    odd = page.logo_html('A"><script>', 22)
+    assert "<script>" not in odd and "%22" in odd
+    assert "SAP.DE.png" in page.logo_html("SAP.DE")
+    assert ".md-logo" in page.MACRO_CSS
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1078,6 +1090,7 @@ if __name__ == "__main__":
     test_sentiment_card_draws_a_52_week_line_from_saved_history()
     test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
     test_constituent_names_show_their_ticker_inline()
+    test_company_logos_use_the_ticker_and_keep_a_letter_fallback()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()
