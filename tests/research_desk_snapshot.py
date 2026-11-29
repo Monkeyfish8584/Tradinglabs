@@ -201,6 +201,8 @@ def test_app_has_macro_desk_and_untouched_data_hub() -> None:
     assert 'title="Research Desk"' not in source
     assert 'title="Trading Edge"' in source
     assert "default=True" in source
+    assert 'url_path="research-desk", default=True' in source  # opens on Macro Desk
+    assert 'url_path="trading-edge", default=True' not in source
     assert 'st.title("Validated Trading Edge Dashboard")' in source
     assert "DATA_DIR" in source and "data" in source.lower()
 

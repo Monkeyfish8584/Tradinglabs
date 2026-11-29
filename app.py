@@ -1487,14 +1487,14 @@ def main() -> None:
 
 
 def _run() -> None:
-    # One Streamlit entrypoint serves both pages. Trading Edge stays the default
-    # page. Macro Desk is a second page and does not replace this dashboard.
+    # One Streamlit entrypoint serves both pages. Macro Desk is the default
+    # page; Trading Edge is a second page and does not replace this dashboard.
     # The Macro Desk (render_macro_desk) replaced the old Research Desk;
     # it is not shown above Trading Edge. The Data Hub in main() is untouched.
     st.set_page_config(page_title="Tradinglabs", layout="wide", initial_sidebar_state="expanded")
-    trading_edge = st.Page(main, title="Trading Edge", url_path="trading-edge", default=True)
-    macro_desk = st.Page(render_macro_desk, title="Macro Desk", url_path="research-desk")
-    st.navigation([trading_edge, macro_desk]).run()
+    trading_edge = st.Page(main, title="Trading Edge", url_path="trading-edge")
+    macro_desk = st.Page(render_macro_desk, title="Macro Desk", url_path="research-desk", default=True)
+    st.navigation([macro_desk, trading_edge]).run()
 
 
 if __name__ == "__main__":
