@@ -65,6 +65,7 @@ import house_trades
 import insider_views
 import sentiment_history
 import breadth_history
+import calendar_snapshot
 import watchlist_store
 
 from macro_desk_insights import (
@@ -536,9 +537,23 @@ def cached_red_folder() -> dict:
     the next page load tries again; the fetch itself rate-limits retries.
     """
     try:
-        return _red_folder_cached()
+        live = _red_folder_cached()
     except _IncompleteCalendar as exc:
-        return exc.args[0]
+        live = exc.args[0]
+    if live.get("available") and not live.get("partial") and not live.get("stale"):
+        return live
+    # A feed was refused: top up from the copy the scheduled job saved.
+    try:
+        saved, saved_at = cached_saved_calendar()
+        return calendar_snapshot.fill_from_saved(live, saved, saved_at, datetime.now(timezone.utc))
+    except Exception:
+        return live
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def cached_saved_calendar() -> tuple:
+    """The scheduled job's saved calendar: (events, generated_at), or ([], None) when it cannot be read."""
+    return calendar_snapshot.read_remote()
 
 
 # --- Constituents and breadth (spec section 4) ---------------------------
@@ -926,8 +941,17 @@ def render_calendar(calendar: dict | None, index_id: str | None = None, heading:
                     st.rerun()
     if isinstance(calendar, dict) and calendar.get("partial"):
         st.caption("Next week's calendar feed was not available, so this list may end before the full 7 days. It retries automatically.")
+    elif isinstance(calendar, dict) and calendar.get("saved_at"):
+        st.caption(f"Forex Factory refused a download, so part of this list is from the copy saved at {_saved_time_text(calendar.get('saved_at'))} UTC. Times and numbers may be out of date.")
     elif isinstance(calendar, dict) and calendar.get("stale"):
         st.caption("Showing the last saved copy of one weekly feed because the latest download failed. Times and numbers may be out of date.")
+
+
+def _saved_time_text(value) -> str:
+    try:
+        return datetime.fromisoformat(str(value)).astimezone(timezone.utc).strftime("%a %H:%M")
+    except (TypeError, ValueError):
+        return "an earlier run"
 
 
 def _calendar_expander_label(calendar: dict | None, index_id: str | None) -> str:

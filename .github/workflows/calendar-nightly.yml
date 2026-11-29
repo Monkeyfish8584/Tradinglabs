@@ -1,0 +1,43 @@
+name: Red folder calendar copy
+on:
+  schedule:
+    - cron: "7 */3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: calendar-nightly
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: pip install -r requirements.txt
+      - name: Get existing data (if any)
+        run: |
+          mkdir -p work
+          if git ls-remote --exit-code --heads origin calendar-data >/dev/null 2>&1; then
+            git fetch origin calendar-data
+            git show origin/calendar-data:calendar.json > work/calendar.json
+          fi
+      - name: Save the calendar
+        env:
+          DATA_FILE: work/calendar.json
+        run: python3 scripts/calendar_nightly.py
+      - name: Publish data branch
+        run: |
+          cp work/calendar.json /tmp/calendar.json
+          git config user.name "calendar-bot"
+          git config user.email "calendar-bot@users.noreply.github.com"
+          git checkout --orphan calendar-data-new
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/calendar.json calendar.json
+          git add calendar.json
+          git commit -qm "Calendar copy $(date -u +%F)"
+          git push -f origin calendar-data-new:calendar-data

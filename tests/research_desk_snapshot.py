@@ -977,6 +977,30 @@ def test_company_logos_use_the_ticker_and_keep_a_letter_fallback() -> None:
     assert ".md-logo" in page.MACRO_CSS
 
 
+def test_calendar_falls_back_to_the_saved_copy_when_the_feed_is_refused() -> None:
+    import importlib
+    import research_desk_page as page
+    from datetime import datetime, timedelta, timezone
+
+    page = importlib.reload(page)  # earlier tests replace page functions
+    soon = datetime.now(timezone.utc) + timedelta(days=2)
+    saved_event = {"title": "CPI m/m", "country": "USD", "date": soon, "impact": "High", "forecast": "", "previous": "", "actual": ""}
+    orig_live, orig_saved = page._red_folder_cached, page.cached_saved_calendar
+    try:
+        def refused():
+            raise page._IncompleteCalendar({"events": [], "available": False, "partial": False, "stale": False})
+
+        page._red_folder_cached = refused
+        page.cached_saved_calendar = lambda: ([saved_event], "2026-11-29T10:00:00+00:00")
+        result = page.cached_red_folder()
+        assert result["available"] and [e["title"] for e in result["events"]] == ["CPI m/m"] and result["saved_at"]
+        page.cached_saved_calendar = lambda: ([], None)
+        assert not page.cached_red_folder()["available"]  # nothing saved: honest empty result, as before
+        assert page._saved_time_text("2026-11-29T10:00:00+00:00").endswith("10:00") and page._saved_time_text(None) == "an earlier run"
+    finally:
+        page._red_folder_cached, page.cached_saved_calendar = orig_live, orig_saved
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1091,6 +1115,7 @@ if __name__ == "__main__":
     test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
     test_constituent_names_show_their_ticker_inline()
     test_company_logos_use_the_ticker_and_keep_a_letter_fallback()
+    test_calendar_falls_back_to_the_saved_copy_when_the_feed_is_refused()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()
