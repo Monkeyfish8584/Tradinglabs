@@ -233,6 +233,7 @@ MACRO_CSS = """
 .md-strip { display: flex; gap: 0.6rem; flex-wrap: wrap; }
 .md-card { flex: 1 1 11rem; border: 1px solid rgba(128,128,128,0.35); border-radius: 10px; padding: 0.6rem 0.7rem; line-height: 1.35; background: var(--md-card-bg, transparent); }
 .md-card.md-active { outline: 2px solid #2563eb; }
+@media (max-width: 700px) { .md-strip { flex-direction: column; } .md-card { flex: 0 0 auto; width: 100%; box-sizing: border-box; } }
 .md-card-name { font-weight: 700; font-size: 1.05rem; }
 .md-card-change { font-family: 'DM Mono', monospace; font-weight: 500; float: right; }
 .md-up { color: #15803d; } .md-down { color: #b42318; }
