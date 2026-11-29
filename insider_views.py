@@ -95,3 +95,27 @@ def company_coverage(data):
         return "No days have been read yet."
     return (f"Open-market purchases (SEC code P) from Form 4 filings, {c['days_from']} to {c['days_to']}. "
             "Awards, option exercises and sales are left out. Filings arrive up to two business days after the trade.")
+
+
+def price_on(candles, iso_date, max_gap_days=5):
+    """Closing price on ``iso_date``, or the last close before it (weekends, holidays).
+
+    ``candles`` is a list of {'date','close'} sorted by date. Returns None when nothing is within
+    ``max_gap_days`` before the date, or the date is before the first candle.
+    """
+    best = None
+    for c in candles or []:
+        if c["date"] <= iso_date:
+            best = c
+        else:
+            break
+    if best is None:
+        return None
+    gap = (date.fromisoformat(iso_date) - date.fromisoformat(best["date"])).days
+    return best["close"] if gap <= max_gap_days else None
+
+
+def change_pct(then, now):
+    if not then or now is None:
+        return None
+    return (now - then) / then * 100.0

@@ -40,6 +40,16 @@ def test_company_view_totals_clusters_and_min_value():
     assert {x["ticker"] for x in big["rows"]} == {"AAA", "BBB"} and len(big["rows"]) == 2
 
 
+def test_price_on_uses_last_close_and_change():
+    c = [{"date": "2026-11-05", "close": 100.0}, {"date": "2026-11-06", "close": 110.0}, {"date": "2026-11-09", "close": 120.0}]
+    assert v.price_on(c, "2026-11-06") == 110.0
+    assert v.price_on(c, "2026-11-08") == 110.0  # weekend: last close before
+    assert v.price_on(c, "2026-11-01") is None  # before first candle
+    assert v.price_on(c, "2026-12-20") is None  # stale: more than 5 days after the last candle
+    assert v.price_on([], "2026-11-06") is None
+    assert v.change_pct(100.0, 125.0) == 25.0 and v.change_pct(None, 5.0) is None and v.change_pct(0, 5.0) is None
+
+
 def test_links_and_coverage():
     assert v.sec_link("https://www.sec.gov/Archives/x.txt") and v.sec_link("javascript:1") is None
     assert "2026-11-01 to 2026-11-27" in v.company_coverage({"coverage": {"days_from": "2026-11-01", "days_to": "2026-11-27"}})

@@ -2244,6 +2244,32 @@ def _usd(value) -> str:
     return f"${value:,.0f}" if isinstance(value, (int, float)) else "—"
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_closes(ticker: str) -> list[dict]:
+    """Two years of daily closes for one ticker, or [] when Yahoo has none."""
+    try:
+        return fetch_candles(ticker, interval="1d", span="2y")
+    except Exception:
+        return []
+
+
+def _closes_for(tickers: list[str]) -> dict[str, list[dict]]:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(zip(tickers, pool.map(cached_closes, tickers)))
+
+
+def _px(value) -> str:
+    return f"${value:,.2f}" if isinstance(value, (int, float)) else "—"
+
+
+def _price_cells(row: dict, closes: dict[str, list[dict]]) -> str:
+    candles = closes.get(row.get("ticker")) or []
+    then = insider_views.price_on(candles, str(row.get("traded"))) if candles else None
+    move = insider_views.change_pct(then, candles[-1]["close"] if candles else None)
+    move_text = f"{move:+.1f}%" if move is not None else "—"
+    return f"<td class='md-mono'>{html.escape(_px(then))}</td><td class='md-mono'>{html.escape(move_text)}</td>"
+
+
 def _render_congress_tab() -> None:
     data = cached_house_data()
     if data is None:
@@ -2260,6 +2286,12 @@ def _render_congress_tab() -> None:
     if not view["rows"]:
         st.caption("No House trades match these filters in the filings we could read.")
         return
+    show_prices = st.checkbox("Show market prices (a little slower to load)", key="ins_cong_prices")
+    closes: dict[str, list[dict]] = {}
+    if show_prices:
+        wanted = sorted({srow["ticker"] for srow in view["summary"][:40]} | {r["ticker"] for r in view["rows"][:200]})
+        closes = _closes_for(wanted)
+        st.caption("Members do not report the price they paid, only an amount range. Prices here are the market closing price on the trade date and today's latest close. They are a guide, not what the member paid.")
     st.markdown("**By company** (most House members first)")
     body = []
     for srow in view["summary"][:40]:
@@ -2268,9 +2300,11 @@ def _render_congress_tab() -> None:
             "<tr>"
             f"<td><b>{html.escape(srow['ticker'])}</b>{html.escape(mark)}</td>"
             f"<td>{html.escape(str(srow['company'])[:60])}</td>"
-            f"<td>{srow['members']}</td><td>{srow['trades']}</td><td>{html.escape(srow['latest'])}</td></tr>"
+            f"<td>{srow['members']}</td><td>{srow['trades']}</td><td>{html.escape(srow['latest'])}</td>"
+            + (f"<td class='md-mono'>{html.escape(_px(closes.get(srow['ticker'])[-1]['close'] if closes.get(srow['ticker']) else None))}</td>" if show_prices else "")
+            + "</tr>"
         )
-    st.markdown(_table_html(["Ticker", "Company (as filed)", "Members", "Trades", "Latest filing"], body), unsafe_allow_html=True)
+    st.markdown(_table_html(["Ticker", "Company (as filed)", "Members", "Trades", "Latest filing"] + (["Price now"] if show_prices else []), body), unsafe_allow_html=True)
     st.caption("A cluster is three or more different members trading the same stock in the window.")
     st.markdown("**Every trade**")
     detail = []
@@ -2286,9 +2320,11 @@ def _render_congress_tab() -> None:
             f"<td>{html.escape(str(r.get('owner') or '—'))}</td>"
             f"<td>{html.escape(str(r.get('type') or '—').capitalize())}</td>"
             f"<td class='md-mono'>{html.escape(house_trades.amount_text(r.get('amount_low'), r.get('amount_high')))}</td>"
-            f"<td>{html.escape(', '.join(flags)) or '—'}</td><td>{src}</td></tr>"
+            f"<td>{html.escape(', '.join(flags)) or '—'}</td><td>{src}</td>"
+            + (_price_cells(r, closes) if show_prices else "")
+            + "</tr>"
         )
-    st.markdown(_table_html(["Filed", "Traded", "Ticker", "Member", "Owner", "Type", "Amount", "Flags", "Source"], detail), unsafe_allow_html=True)
+    st.markdown(_table_html(["Filed", "Traded", "Ticker", "Member", "Owner", "Type", "Amount", "Flags", "Source"] + (["Close on trade day", "Move since"] if show_prices else []), detail), unsafe_allow_html=True)
     if len(view["rows"]) > 200:
         st.caption(f"Showing the latest 200 of {len(view['rows'])} trades.")
 

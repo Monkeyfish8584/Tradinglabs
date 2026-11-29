@@ -769,6 +769,7 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
         page.render_calendar = lambda *a, **k: None
         page.render_event_detail = lambda *a, **k: None
         page.cached_house_data = lambda: _j.loads(os.environ["TL_HOUSE"]) if os.environ.get("TL_HOUSE") else None
+        page.cached_closes = lambda ticker: _j.loads(os.environ["TL_CLOSES"]) if os.environ.get("TL_CLOSES") else []
         page.cached_company_buys = lambda: _j.loads(os.environ["TL_CO"]) if os.environ.get("TL_CO") else None
         page.render_macro_desk()
 
@@ -794,6 +795,17 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
     assert "NVDA" in body and "ACME" in body and "$12,500" in body and "$12.50" in body
     assert "<b>Doe</b>" not in body and "&lt;b&gt;Doe&lt;/b&gt;" in body and "<b>Lee</b>" not in body and "<u>Corp</u>" not in body
     assert len(at.tabs) == 2
+    assert "Close on trade day" not in body  # prices stay off until asked for
+    os.environ["TL_CLOSES"] = json.dumps([{"date": recent, "close": 100.0}, {"date": today.isoformat(), "close": 110.0}])
+    at_p = AppTest.from_function(app)
+    at_p.query_params["view"] = "insiders"
+    at_p.run(timeout=60)
+    at_p.checkbox(key="ins_cong_prices").check().run(timeout=60)
+    assert not at_p.exception
+    body_p = " ".join(m.value for m in at_p.markdown)
+    assert "Close on trade day" in body_p and "$100.00" in body_p and "+10.0%" in body_p and "$110.00" in body_p
+    assert any("not what the member paid" in c.value for c in at_p.caption)
+    os.environ["TL_CLOSES"] = ""
 
     os.environ["TL_HOUSE"] = ""
     os.environ["TL_CO"] = ""
