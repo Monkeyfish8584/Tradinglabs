@@ -1025,6 +1025,7 @@ def test_calendar_buttons_lead_with_the_time_and_can_wrap() -> None:
     source = (ROOT / "research_desk_page.py").read_text(encoding="utf-8")  # earlier tests replace page functions
     assert "label = f\"{when} {event.get('country') or ''} · " in source and "flag_key" in source
     assert "st-key-macro_event_" in page.MACRO_CSS and "white-space: normal" in page.MACRO_CSS
+    assert 'button div, [class*="st-key-macro_event_"] button [data-testid="stMarkdownContainer"] { width: 100%' in page.MACRO_CSS  # short labels fill the button too
 
 
 def test_flags_are_pictures_not_emoji_where_html_is_allowed() -> None:

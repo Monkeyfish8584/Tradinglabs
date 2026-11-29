@@ -238,7 +238,7 @@ MACRO_CSS = """
 .md-up { color: #15803d; } .md-down { color: #b42318; }
 [class*="st-key-macro_event_"] button { height: auto; min-height: 2.2rem; padding: 0.3rem 0.5rem; }
 [class*="st-key-macro_event_"] button { justify-content: flex-start !important; text-align: left !important; }
-[class*="st-key-macro_event_"] button > div { width: 100%; }
+[class*="st-key-macro_event_"] button div, [class*="st-key-macro_event_"] button [data-testid="stMarkdownContainer"] { width: 100%; text-align: left; justify-content: flex-start; }
 [class*="st-key-macro_event_"] button p { display: block; width: 100%; white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
