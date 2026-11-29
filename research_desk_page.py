@@ -238,7 +238,7 @@ MACRO_CSS = """
 [class*="st-key-macro_event_"] button { height: auto; min-height: 2.2rem; padding: 0.3rem 0.5rem; }
 [class*="st-key-macro_event_"] button { justify-content: flex-start !important; text-align: left !important; }
 [class*="st-key-macro_event_"] button > div { width: 100%; }
-[class*="st-key-macro_event_"] button p { white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
+[class*="st-key-macro_event_"] button p { display: block; width: 100%; white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
 .md-logo { position: relative; display: inline-block; vertical-align: middle; margin-right: 8px; border-radius: 6px; overflow: hidden; background: #cbd5e1; color: #475569; font-weight: 700; text-align: center; flex: none; }
@@ -889,7 +889,7 @@ def _event_country_html(event: dict) -> str:
 
 
 FLAG_BUTTON_CSS = "".join(
-    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p {{ position: relative; padding-left: 28px; }}\n'
+    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p {{ display: block; position: relative; padding-left: 28px; }}\n'
     f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p::before {{ content: ""; position: absolute; left: 0; top: 0.05em; width: 20px; height: 15px; '
     f'border-radius: 2px; background: url(https://flagcdn.com/20x15/{flag_code(flag)}.png) center/cover no-repeat; }}\n'
     for flag in sorted(set(EVENT_FLAGS.values()))
