@@ -585,14 +585,27 @@ def week_earnings(index_id: str, stocks: dict | None = None) -> list[dict]:
     return earnings_dates.upcoming([r[0] for r in listed], stocks if stocks is not None else _earnings_stocks(), _london_today(), names=[r[1] for r in listed])
 
 
+def _earnings_coverage(index_id: str) -> float:
+    """Share of an index's constituents the nightly job has checked, so a patchy file never reads as 'no earnings'."""
+    try:
+        payload = cached_earnings()[0]
+        listed = payload.get("indices", {}).get(index_id) or []
+        stocks = payload.get("stocks") or {}
+    except Exception:
+        return 0.0
+    return sum(1 for r in listed if r[0] in stocks) / len(listed) if listed else 0.0
+
+
 def _earnings_chip(index_id: str) -> str:
     """One line for an index card: how many report this week and the biggest few."""
     try:
         rows = week_earnings(index_id)
     except Exception:
         return ""
+    if _earnings_coverage(index_id) < 0.8:
+        return '<div class="md-earn">Earnings dates still loading</div>' if _earnings_stocks() else ""
     if not rows:
-        return '<div class="md-earn">Earnings this week: none listed</div>' if _earnings_stocks() else ""
+        return '<div class="md-earn">Earnings this week: none listed</div>'
     top = sorted(rows, key=lambda r: -r["mcap"])[:3]
     names = ", ".join(f"{html.escape(r['symbol'].split('.')[0])} {html.escape(earnings_dates.day_label(r['date'], _london_today()).split(' ')[0])}" for r in top)
     more = f" +{len(rows) - len(top)}" if len(rows) > len(top) else ""
@@ -606,7 +619,11 @@ def _render_index_earnings(index_id: str) -> None:
         st.caption("Earnings dates have not been saved yet. They refresh nightly.")
         return
     rows = week_earnings(index_id, stocks)
-    if not rows:
+    if _earnings_coverage(index_id) < 0.8:
+        st.caption("Earnings dates are still being collected for this index; the list fills in over the next nightly runs.")
+        if not rows:
+            return
+    elif not rows:
         st.caption("No constituents are listed as reporting in the next 7 days.")
         return
     today = _london_today()
@@ -831,6 +848,11 @@ def load_macro_breadth(index_id: str, getter=None) -> dict:
             continue
         top.append({"name": names[position] if position < len(names) else item["symbol"], "symbol": item["symbol"], "above50": item["above50"], "new_high": item["new_high"], "new_low": item["new_low"]})
     summary["top"] = top
+    summary["members"] = [
+        {"name": names[position] if position < len(names) else item["symbol"], "symbol": item["symbol"], "above50": item["above50"], "new_high": item["new_high"], "new_low": item["new_low"]}
+        for position, item in enumerate(per_symbol)
+        if item is not None
+    ]
     return summary
 
 
@@ -1773,10 +1795,10 @@ def _render_breadth_panel(index_id: str, info: dict) -> None:
         st.caption(f"Coverage: {breadth.get('measured')} of {listed} listed constituents measured. A constituent with no usable closes is left out of the counts.")
     with right:
         _render_breadth_history(index_id, above_pct if listed else None)
-    top = breadth.get("top") or []
+    top, heading, note = _largest_constituents(breadth)
     if top:
-        st.markdown("**Top weights**")
-        st.caption("First constituents as listed by the source — index weights are not published by this source, so this is source order, not a weight ranking.")
+        st.markdown(f"**{heading}**")
+        st.caption(note)
         rows = []
         for entry in top:
             rows.append({
@@ -1786,6 +1808,17 @@ def _render_breadth_panel(index_id: str, info: dict) -> None:
                 "New low?": _yes_no(entry.get("new_low")),
             })
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+
+def _largest_constituents(breadth: dict, count: int = 10) -> tuple[list[dict], str, str]:
+    """The biggest constituents by market cap when the nightly file has it, else the first few in source order."""
+    members = breadth.get("members") or []
+    caps = _earnings_stocks()
+    ranked = [m for m in members if (caps.get(m.get("symbol")) or {}).get("mcap")]
+    if len(ranked) >= max(count, len(members) // 2):
+        ranked.sort(key=lambda m: -caps[m["symbol"]]["mcap"])
+        return ranked[:count], "Largest constituents", "Ranked by market cap, which tracks index weight for the cap-weighted indices (the Dow is price-weighted, so its order is only a guide)."
+    return (breadth.get("top") or []), "Constituents (sample)", "Market caps have not been saved yet, so this is just the first names in the source's alphabetical order, not a ranking."
 
 
 def _render_news_block(item: dict) -> None:

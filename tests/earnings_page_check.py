@@ -17,6 +17,11 @@ def test_chip_and_list():
     setup()
     chip = page._earnings_chip("ndx")
     assert "Earnings this week: <b>2</b>" in chip and "NVDA Wed" in chip and "MSFT" not in chip
+    assert "still loading" in page._earnings_chip("dax")  # 0 of 1 checked
+    page.cached_earnings = lambda: ({"stocks": {"SAP.DE": {"date": "2027-02-01"}}, "indices": PAYLOAD["indices"]}, "x")
+    assert "none listed" in page._earnings_chip("dax")
+    page.cached_earnings = lambda: (PAYLOAD, "x")
+    PAYLOAD["stocks"]["SAP.DE"] = {"date": "2027-02-01"}
     assert "none listed" in page._earnings_chip("dax")
     assert [r["symbol"] for r in page.week_earnings("ndx")] == ["NVDA", "AAPL"]
 

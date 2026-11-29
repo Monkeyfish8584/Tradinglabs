@@ -46,8 +46,8 @@ def test_run_keeps_old_on_failure_and_skips_fresh():
             raise RuntimeError("blocked")
         return {"earningsDate": "Dec 3, 2026", "marketCap": 100}
 
-    en.run(data, ["OLD", "BAD", "NEW"], fetch, today=T, delay=0)
-    assert sorted(calls) == ["BAD", "NEW"]
+    en.run(data, ["OLD", "BAD", "NEW"], fetch, today=T, delay=0, backoff=0)
+    assert sorted(set(calls)) == ["BAD", "NEW"] and calls.count("BAD") == 3
     assert data["stocks"]["BAD"]["date"] == "2026-11-25" and data["stocks"]["NEW"] == {"date": "2026-12-03", "mcap": 100, "checked": "2026-11-29"}
 
 

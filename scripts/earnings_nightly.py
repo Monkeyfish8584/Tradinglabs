@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import earnings_dates as ed
 
 
-def run(data, symbols, fetch_stats, today=None, workers=4, delay=0.3):
+def run(data, symbols, fetch_stats, today=None, workers=2, delay=1.0, retries=3, backoff=8, errors=None):
     """fetch_stats(symbol) -> {'earningsDate': text, 'marketCap': n}. Updates data['stocks'] in place."""
     today = today or date.today()
     stocks = data.setdefault("stocks", {})
@@ -18,10 +18,14 @@ def run(data, symbols, fetch_stats, today=None, workers=4, delay=0.3):
 
     def one(sym):
         time.sleep(delay)
-        try:
-            return sym, fetch_stats(sym)
-        except Exception:
-            return sym, None
+        for attempt in range(retries):
+            try:
+                return sym, fetch_stats(sym)
+            except Exception as exc:
+                if errors is not None:
+                    errors[str(exc)[:60]] = errors.get(str(exc)[:60], 0) + 1
+                time.sleep(backoff * (attempt + 1))
+        return sym, None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for sym, st in pool.map(one, todo):
@@ -62,7 +66,9 @@ def main():
     def fetch_stats(sym):
         return parse_statistics_html(fetch_text(_equity_base(sym) + "/statistics/"))
 
-    n = run(data, symbols, fetch_stats)
+    errors = {}
+    n = run(data, symbols, fetch_stats, errors=errors)
+    print("fetch errors:", errors)
     json.dump(data, open(path, "w"), separators=(",", ":"))
     dated = sum(1 for v in data["stocks"].values() if v.get("date"))
     print({"symbols": len(symbols), "fetched": n, "with_date": dated})
