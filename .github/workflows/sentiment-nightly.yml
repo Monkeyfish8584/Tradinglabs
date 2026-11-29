@@ -1,0 +1,43 @@
+name: Sentiment history nightly
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sentiment-nightly
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get existing data and the watchlist (if any)
+        run: |
+          mkdir -p work
+          if git ls-remote --exit-code --heads origin sentiment-data >/dev/null 2>&1; then
+            git fetch origin sentiment-data
+            git show origin/sentiment-data:sentiment_history.json > work/sentiment_history.json
+          fi
+          if git ls-remote --exit-code --heads origin watchlist-data >/dev/null 2>&1; then
+            git fetch origin watchlist-data
+            git show origin/watchlist-data:watchlist.json > work/watchlist.json
+          fi
+      - name: Score sentiment and backfill history
+        env:
+          DATA_FILE: work/sentiment_history.json
+          WATCHLIST_FILE: work/watchlist.json
+        run: python3 scripts/sentiment_nightly.py
+      - name: Publish data branch
+        run: |
+          cp work/sentiment_history.json /tmp/sentiment_history.json
+          git config user.name "sentiment-bot"
+          git config user.email "sentiment-bot@users.noreply.github.com"
+          git checkout --orphan sentiment-data-new
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/sentiment_history.json sentiment_history.json
+          git add sentiment_history.json
+          git commit -qm "Sentiment history $(date -u +%F)"
+          git push -f origin sentiment-data-new:sentiment-data

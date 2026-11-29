@@ -831,7 +831,7 @@ def test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_fa
 
         page._secret = lambda name: "tok" if os.environ.get("TL_TOKEN") else None
         saved = []
-        ws.write_remote = lambda tickers, token, http=None: (saved.append(list(tickers)) or True, "Saved.")
+        ws.write_remote = lambda tickers, token, http=None, names=None: (saved.append(list(tickers)) or True, "Saved.")
         st.session_state.macro_added = {"nvda": {}, "MSFT": {}} if os.environ.get("TL_HAVE") else {}
         if "macro_synced" not in st.session_state:
             st.session_state.macro_synced = None if os.environ.get("TL_UNREAD") else ["AAPL"]
@@ -898,6 +898,20 @@ def test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state() -> N
     assert "6/10" in html_all and "Loading breadth" not in html_all  # the final cards have real breadth
 
 
+def test_sentiment_card_draws_a_52_week_line_from_saved_history() -> None:
+    import research_desk_page as page
+    import sentiment_history
+
+    series = [{"date": f"2026-{m:02d}-01", "combined": float(v)} for m, v in zip(range(1, 12), [10, 20, -10, 5, 30, 25, -5, 0, 15, 40, 35])]
+    fig = page.build_sentiment_figure(series, "Light")
+    assert fig is not None and fig.layout.yaxis.range == (-100, 100)
+    names = [t.name for t in fig.data]
+    assert "4-week average" in names and "Score" in names and "4-week range" in names
+    assert page.build_sentiment_figure(series[:1], "Dark") is None and page.build_sentiment_figure([], "Dark") is None
+    merged = sentiment_history.merge_history({"2026-11-01": {"news": 1, "news_n": 5}}, {"2026-11-02": {"news": 2, "news_n": 5}})
+    assert set(merged) == {"2026-11-01", "2026-11-02"}
+
+
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
     from research_desk_page import MACRO_THEME_CSS
 
@@ -946,5 +960,6 @@ if __name__ == "__main__":
     test_red_folder_events_show_a_flag_for_their_country()
     test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_failure()
     test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state()
+    test_sentiment_card_draws_a_52_week_line_from_saved_history()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")

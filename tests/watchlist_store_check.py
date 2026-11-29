@@ -27,13 +27,14 @@ def test_write_creates_branch_then_file_and_sends_clean_tickers():
         if method == "GET" and url == w.API: return {"default_branch": "main"}
         if "/git/ref/heads/main" in url: return {"object": {"sha": "abc"}}
         return {}
-    ok, _ = w.write_remote(["nvda", "msft"], "tok", http)
+    ok, _ = w.write_remote(["nvda", "msft"], "tok", http, names={"NVDA": "NVIDIA", "OTHER": "x"})
     assert ok
     kinds = [(m, u.split("?")[0]) for m, u, _ in calls]
     assert ("POST", "/git/refs") in kinds and kinds[-1] == ("PUT", "/contents/watchlist.json")
     put = calls[-1][2]
     assert put["branch"] == w.BRANCH and "sha" not in put
-    assert json.loads(base64.b64decode(put["content"]))["tickers"] == ["NVDA", "MSFT"]
+    saved = json.loads(base64.b64decode(put["content"]))
+    assert saved["tickers"] == ["NVDA", "MSFT"] and saved["names"] == {"NVDA": "NVIDIA"}  # names only for saved tickers
 
 
 def test_write_updates_existing_file_with_sha_and_reports_refusals():

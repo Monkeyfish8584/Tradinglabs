@@ -63,6 +63,7 @@ import streamlit as st
 
 import house_trades
 import insider_views
+import sentiment_history
 import watchlist_store
 
 from macro_desk_insights import (
@@ -1088,8 +1089,31 @@ def _bluesky_feed(search: str) -> dict:
         return {"available": False, "posts": []}
 
 
+SENTIMENT_DATA_URL = "https://raw.githubusercontent.com/Monkeyfish8584/tradinglabs/sentiment-data/sentiment_history.json"
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_sentiment_history() -> dict:
+    """The nightly job's saved scores for every subject, or {} when it cannot be read."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(SENTIMENT_DATA_URL, headers={"User-Agent": "tradinglabs-macro-desk"})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        return data.get("subjects") or {} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def _auto_history(subject: str) -> dict:
-    return (st.session_state.get("macro_auto_sentiment") or {}).get(subject) or {}
+    """Scores the nightly job saved, with anything this app scored itself on top."""
+    local = (st.session_state.get("macro_auto_sentiment") or {}).get(subject) or {}
+    try:
+        remote = cached_sentiment_history().get(subject) or {}
+    except Exception:
+        remote = {}
+    return sentiment_history.merge_history(remote, local)
 
 
 def _sentiment_for(subject: str) -> dict:
@@ -1133,6 +1157,30 @@ def _signed_points(value: float | None) -> str:
     return f"{value:+.0f}"
 
 
+def build_sentiment_figure(series: list[dict], theme: str):
+    """52-week sentiment: the scores, a 4-week average line and its range band. None when there is nothing to draw."""
+    import plotly.graph_objects as go
+
+    if len(series) < 2:
+        return None
+    smooth = sentiment_history.smooth(series, 28)
+    dates = [p["date"] for p in series]
+    dark = theme == "Dark"
+    text = "#e5e7eb" if dark else "#1f2937"
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=dates, y=[p["high"] for p in smooth], mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False))
+    fig.add_trace(go.Scatter(x=dates, y=[p["low"] for p in smooth], mode="lines", line=dict(width=0), fill="tonexty",
+                             fillcolor="rgba(99,102,241,0.15)", hoverinfo="skip", name="4-week range"))
+    fig.add_trace(go.Scatter(x=dates, y=[p["combined"] for p in series], mode="lines+markers", name="Score",
+                             line=dict(width=1, color="#94a3b8"), marker=dict(size=4)))
+    fig.add_trace(go.Scatter(x=dates, y=[p["avg"] for p in smooth], mode="lines", name="4-week average", line=dict(width=3, color="#4f46e5")))
+    fig.add_hline(y=0, line=dict(width=1, color="#9ca3af", dash="dot"))
+    fig.update_layout(height=260, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color=text), legend=dict(orientation="h", y=-0.2), yaxis=dict(range=[-100, 100], title="Score"),
+                      xaxis=dict(rangeslider=dict(visible=False)))
+    return fig
+
+
 def _render_sentiment_card(subject: str, label: str, news_query: str | None = None, social_query: str | None = None) -> None:
     """Today's score from news headlines and Bluesky/Reddit posts, and the saved 30-day line."""
     view = _live_sentiment(subject, news_query or f"{label} stock market", social_query or label)
@@ -1152,13 +1200,12 @@ def _render_sentiment_card(subject: str, label: str, news_query: str | None = No
             st.caption(f"Low volume. Only {only} had enough items, so this is that source on its own.")
         else:
             st.caption(f"News {_signed_points(view['news'])} · Social {_signed_points(view['social'])}. Combined is 60% news and 40% social.")
-    if view["series"]:
-        frame = pd.DataFrame(view["series"])
-        frame["date"] = frame["date"].astype(str)
-        st.line_chart(frame.set_index("date")[["combined"]], height=180)
-        st.caption("Saved days only, from −100 to +100. A day this page was not opened is left out.")
+    figure = build_sentiment_figure([p for p in view["series"] if p["date"] >= (_london_today() - timedelta(days=370)).isoformat()], _current_theme())
+    if figure is not None:
+        st.plotly_chart(figure, width="stretch", config={"displayModeBar": False})
+        st.caption("Up to 52 weeks, from −100 to +100. Points older than a few weeks are weekly, from news headlines only. Recent days include social posts too.")
     else:
-        st.caption("No 30-day line yet. Each day this page is opened adds that day's point.")
+        st.caption("No history line yet. The nightly job adds a point each day and fills in older weeks over its first runs.")
     st.caption("A simple keyword score on headlines and posts, not a person or an AI model. It is rough and easy to fool. Sentiment is an input, not a recommendation to trade.")
 
 
@@ -1547,7 +1594,8 @@ def _sync_watchlist_tickers() -> None:
     token = _secret("WATCHLIST_GITHUB_TOKEN")
     if not token:
         return
-    ok, message = watchlist_store.write_remote(tickers, token)
+    names = {t: _watchlist_row(snap).get("name") for t, snap in (st.session_state.get("macro_added") or {}).items()}
+    ok, message = watchlist_store.write_remote(tickers, token, names=names)
     if ok:
         st.session_state.macro_synced = tickers
     else:

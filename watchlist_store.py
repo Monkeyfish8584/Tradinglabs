@@ -53,7 +53,7 @@ def read_remote(http=None):
         return None
 
 
-def write_remote(tickers, token, http=None):
+def write_remote(tickers, token, http=None, names=None):
     """Save the ticker list. Returns (ok, message). Creates the branch on first use."""
     if not token:
         return False, "No GitHub token is set, so the watchlist is not synced."
@@ -76,7 +76,8 @@ def write_remote(tickers, token, http=None):
                 repo = call("GET", API, None, token)
                 head = call("GET", f"{API}/git/ref/heads/{repo['default_branch']}", None, token)
                 call("POST", f"{API}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": head["object"]["sha"]}, token)
-        content = json.dumps({"tickers": body_tickers, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        clean_names = {t: str(n)[:80] for t, n in (names or {}).items() if t in body_tickers and n}
+        content = json.dumps({"tickers": body_tickers, "names": clean_names, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds")})
         payload = {"message": "Update watchlist", "branch": BRANCH,
                    "content": base64.b64encode(content.encode()).decode()}
         if sha:
