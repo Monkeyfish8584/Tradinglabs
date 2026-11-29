@@ -1491,7 +1491,7 @@ def _run() -> None:
     # page; Trading Edge is a second page and does not replace this dashboard.
     # The Macro Desk (render_macro_desk) replaced the old Research Desk;
     # it is not shown above Trading Edge. The Data Hub in main() is untouched.
-    st.set_page_config(page_title="Tradinglabs", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Tradinglabs", layout="wide", initial_sidebar_state="auto")
     trading_edge = st.Page(main, title="Trading Edge", url_path="trading-edge")
     macro_desk = st.Page(render_macro_desk, title="Macro Desk", url_path="research-desk", default=True)
     st.navigation([macro_desk, trading_edge]).run()

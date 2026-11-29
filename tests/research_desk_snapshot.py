@@ -1001,6 +1001,13 @@ def test_calendar_falls_back_to_the_saved_copy_when_the_feed_is_refused() -> Non
         page._red_folder_cached, page.cached_saved_calendar = orig_live, orig_saved
 
 
+def test_sidebar_starts_closed_on_phones() -> None:
+    from pathlib import Path
+
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'initial_sidebar_state="auto"' in source and 'initial_sidebar_state="expanded"' not in source  # auto: open on wide screens, closed on phones
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1117,6 +1124,7 @@ if __name__ == "__main__":
     test_constituent_names_show_their_ticker_inline()
     test_company_logos_use_the_ticker_and_keep_a_letter_fallback()
     test_calendar_falls_back_to_the_saved_copy_when_the_feed_is_refused()
+    test_sidebar_starts_closed_on_phones()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()
