@@ -1,0 +1,48 @@
+name: Earnings dates nightly
+on:
+  schedule:
+    - cron: "40 21 * * 0-5"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: earnings-nightly
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: pip install -r requirements.txt
+      - name: Get existing data (if any)
+        run: |
+          mkdir -p work
+          if git ls-remote --exit-code --heads origin earnings-data >/dev/null 2>&1; then
+            git fetch origin earnings-data
+            git show origin/earnings-data:earnings.json > work/earnings.json
+          fi
+          if git ls-remote --exit-code --heads origin watchlist-data >/dev/null 2>&1; then
+            git fetch origin watchlist-data
+            git show origin/watchlist-data:watchlist.json > work/watchlist.json || true
+          fi
+      - name: Refresh earnings dates
+        env:
+          DATA_FILE: work/earnings.json
+          WATCHLIST_FILE: work/watchlist.json
+        run: python3 scripts/earnings_nightly.py
+      - name: Publish data branch
+        run: |
+          cp work/earnings.json /tmp/earnings.json
+          git config user.name "earnings-bot"
+          git config user.email "earnings-bot@users.noreply.github.com"
+          git checkout --orphan earnings-data-new
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/earnings.json earnings.json
+          git add earnings.json
+          git commit -qm "Earnings dates $(date -u +%F)"
+          git push -f origin earnings-data-new:earnings-data

@@ -67,6 +67,7 @@ import insider_views
 import sentiment_history
 import breadth_history
 import calendar_snapshot
+import earnings_dates
 import watchlist_store
 
 from macro_desk_insights import (
@@ -247,6 +248,7 @@ MACRO_CSS = """
 [class*="st-key-macro_event_"] button p { display: block; width: 100%; white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
+.md-earn{font-size:0.78rem;margin-top:6px;opacity:0.85;line-height:1.3}
 .md-logo { position: relative; display: inline-block; vertical-align: middle; margin-right: 8px; border-radius: 6px; overflow: hidden; background: #cbd5e1; color: #475569; font-weight: 700; text-align: center; flex: none; }
 .md-logo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #ffffff; border-radius: 6px; }
 .md-pills { display: flex; gap: 0.35rem; margin: 0.45rem 0; }
@@ -559,6 +561,74 @@ def cached_red_folder() -> dict:
 def cached_saved_calendar() -> tuple:
     """The scheduled job's saved calendar: (events, generated_at), or ([], None) when it cannot be read."""
     return calendar_snapshot.read_remote()
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def cached_earnings() -> tuple:
+    """The nightly job's saved earnings dates: (stocks, generated_at), or ({}, None)."""
+    return earnings_dates.read_remote()
+
+
+def _earnings_stocks() -> dict:
+    try:
+        return cached_earnings()[0].get("stocks") or {}
+    except Exception:
+        return {}
+
+
+def week_earnings(index_id: str, stocks: dict | None = None) -> list[dict]:
+    """Constituents reporting from today through the next 7 days (the red-folder window)."""
+    try:
+        listed = cached_earnings()[0].get("indices", {}).get(index_id) or []
+    except Exception:
+        listed = []
+    return earnings_dates.upcoming([r[0] for r in listed], stocks if stocks is not None else _earnings_stocks(), _london_today(), names=[r[1] for r in listed])
+
+
+def _earnings_chip(index_id: str) -> str:
+    """One line for an index card: how many report this week and the biggest few."""
+    try:
+        rows = week_earnings(index_id)
+    except Exception:
+        return ""
+    if not rows:
+        return '<div class="md-earn">Earnings this week: none listed</div>' if _earnings_stocks() else ""
+    top = sorted(rows, key=lambda r: -r["mcap"])[:3]
+    names = ", ".join(f"{html.escape(r['symbol'].split('.')[0])} {html.escape(earnings_dates.day_label(r['date'], _london_today()).split(' ')[0])}" for r in top)
+    more = f" +{len(rows) - len(top)}" if len(rows) > len(top) else ""
+    return f'<div class="md-earn" title="Earnings in the next 7 days, same window as the red folder">Earnings this week: <b>{len(rows)}</b> · {names}{more}</div>'
+
+
+def _render_index_earnings(index_id: str) -> None:
+    st.markdown("## Upcoming earnings — next 7 days")
+    stocks = _earnings_stocks()
+    if not stocks:
+        st.caption("Earnings dates have not been saved yet. They refresh nightly.")
+        return
+    rows = week_earnings(index_id, stocks)
+    if not rows:
+        st.caption("No constituents are listed as reporting in the next 7 days.")
+        return
+    today = _london_today()
+    body = "".join(
+        f"<tr><td>{html.escape(earnings_dates.day_label(r['date'], today))}</td>"
+        f"<td><div style='display:flex;align-items:center'>{logo_html(r['symbol'], 24)}<div><strong>{html.escape(r['symbol'])}</strong> {html.escape(r['name'])}</div></div></td>"
+        f"<td class='md-mono'>{_money(r['mcap'], '') if r['mcap'] else '—'}</td></tr>"
+        for r in rows
+    )
+    st.markdown(_macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist"><tr><th>When</th><th>Company</th><th>Market cap</th></tr>{body}</table></div>', unsafe_allow_html=True)
+    st.caption(f"{len(rows)} reporting. Dates come from Stock Analysis and can move; refreshed nightly.")
+
+
+def _watchlist_earnings_cell(ticker: str, snapshot_text: str | None, stocks: dict) -> str:
+    today = _london_today()
+    iso = (stocks.get(ticker) or {}).get("date") or earnings_dates.parse_date(snapshot_text, today)
+    if not iso or iso < today.isoformat():
+        return "—"
+    label = earnings_dates.day_label(iso, today)
+    if earnings_dates.in_window(iso, today):
+        return f"<span class='md-up'><b>{html.escape(label)}</b></span>"
+    return html.escape(date.fromisoformat(iso).strftime("%-d %b %Y"))
 
 
 # --- Constituents and breadth (spec section 4) ---------------------------
@@ -1045,7 +1115,7 @@ def _strip_card(item: dict, data: dict, active: bool) -> str:
         f'<div><a href="{href}" target="_self" style="text-decoration:none;color:inherit">'
         f'<span class="md-card-name">{flag_html(item["flag"])} {html.escape(label)}</span>'
         f'<span class="md-card-change {change_class}">{html.escape(change)}</span></a></div>'
-        f'<div class="md-pills">{pills}</div>{gauges}</div>'
+        f'<div class="md-pills">{pills}</div>{gauges}{_earnings_chip(item["id"])}</div>'
     )
 
 
@@ -1759,6 +1829,7 @@ def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
     )
     st.caption("Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish (spec section 4).")
     _render_breadth_panel(index_id, info)
+    _render_index_earnings(index_id)
     left, right = st.columns(2)
     with left:
         _render_sentiment_card(index_id, item["label"], f"{item['label']} {item['name']} market news", item["label"])
@@ -2082,7 +2153,8 @@ def _render_watchlist() -> None:
     rows = [_watchlist_row(snapshot) for snapshot in added.values()]
     rows.sort(key=lambda row: str(row.get("ticker") or ""))
     us_tickers = tuple(sorted({str(row.get("ticker") or "") for row in rows if sec_symbol(str(row.get("ticker") or ""))}))
-    header = "<tr><th>Stock</th><th>Price</th><th>Analyst target</th><th>50MA</th><th>200MA</th><th>Weekly</th><th>Daily</th><th>Fwd P/E</th><th>Sentiment</th><th></th></tr>"
+    header = "<tr><th>Stock</th><th>Price</th><th>Analyst target</th><th>50MA</th><th>200MA</th><th>Weekly</th><th>Daily</th><th>Fwd P/E</th><th>Next earnings</th><th>Sentiment</th><th></th></tr>"
+    earn_stocks = _earnings_stocks()
     def _table(insider_by_ticker: dict, congress_by_ticker: dict | None = None) -> str:
         body_rows: list[str] = []
         for row in rows:
@@ -2133,7 +2205,7 @@ def _render_watchlist() -> None:
                 f"<td class='md-mono'>{price}</td><td class='md-mono'>{target_cell}</td>"
                 f"<td>{above_below(row.get('above50'))}</td><td>{above_below(row.get('above200'))}</td>"
                 f"<td>{bull_bear(row.get('weekly'))}</td><td>{bull_bear(row.get('daily'))}</td>"
-                f"<td class='md-mono'>{forward_pe}</td><td class='md-mono'>{html.escape(sentiment_cell)}</td>"
+                f"<td class='md-mono'>{forward_pe}</td><td class='md-mono'>{_watchlist_earnings_cell(ticker, (added.get(ticker) or {}).get('earningsDate'), earn_stocks)}</td><td class='md-mono'>{html.escape(sentiment_cell)}</td>"
                 f"<td><a class='md-remove' href='{remove_href}' target='_self' title='Remove {html.escape(ticker)} from the watchlist' aria-label='Remove {html.escape(ticker)}'>✕</a></td></tr>"
             )
         return _macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist">{header}{"".join(body_rows)}</table></div>'
