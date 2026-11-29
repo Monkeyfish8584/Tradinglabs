@@ -52,6 +52,7 @@ import json
 import math
 import re
 import tempfile
+import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -1786,23 +1787,58 @@ def save_watchlist_cache(payload: dict, path: Path | None = None) -> None:
     target.write_text(json.dumps(payload), encoding="utf-8")
 
 
+WATCHLIST_RETRY_SECONDS = 60
+
+
+def _load_snapshots(tickers) -> tuple[dict, list]:
+    """(loaded {ticker: snapshot}, failed [tickers]) for a list of tickers, fetched in parallel."""
+    def one(ticker: str):
+        try:
+            return ticker, fetch_new_snapshot(ticker)
+        except Exception:
+            return ticker, None
+
+    tickers = list(tickers)
+    if not tickers:
+        return {}, []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(one, tickers))
+    return {t: snap for t, snap in results if snap}, [t for t, snap in results if not snap]
+
+
 def _hydrate_watchlist() -> None:
+    """Load the watchlist once per session. The saved GitHub list is the truth when it can be read.
+
+    A stock whose price could not be fetched just now stays on the saved list ("unloaded") and is retried,
+    so a Yahoo hiccup after a restart can never delete it.
+    """
     if st.session_state.get("macro_hydrated"):
+        unloaded = list(st.session_state.get("macro_unloaded") or [])
+        if unloaded and time.time() >= st.session_state.get("macro_retry_at", 0):
+            loaded, failed = _load_snapshots(unloaded)
+            st.session_state.macro_added = {**(st.session_state.get("macro_added") or {}), **loaded}
+            st.session_state.macro_unloaded = failed
+            st.session_state.macro_retry_at = time.time() + WATCHLIST_RETRY_SECONDS
+            if loaded:
+                _remember_watchlist()
         return
     cached = load_watchlist_cache()
-    added = cached.get("added") or {}
-    remote = None if added else watchlist_store.read_remote()
-    if not added and remote:
-        # The app restarted and lost its local copy: rebuild from the saved ticker list.
-        def one(ticker: str):
-            try:
-                return ticker, fetch_new_snapshot(ticker)
-            except Exception:
-                return ticker, None
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            added = {t: snap for t, snap in pool.map(one, remote) if snap}
+    local = cached.get("added") or {}
+    remote = watchlist_store.read_remote()
+    unloaded: list = []
+    if remote and not (set(remote) == set(local)):
+        # The saved list differs from this app's local copy (restart, or a change made elsewhere): rebuild from the saved list.
+        added = {t: local[t] for t in remote if t in local}
+        loaded, unloaded = _load_snapshots([t for t in remote if t not in local])
+        added.update(loaded)
+    elif remote:
+        added = dict(local)
+    else:
+        # Saved list unreadable or empty: keep what this app has, and do not treat the empty read as a deletion.
+        added, remote = local, None
     st.session_state.macro_added = added
+    st.session_state.macro_unloaded = unloaded
+    st.session_state.macro_retry_at = time.time() + WATCHLIST_RETRY_SECONDS
     st.session_state.macro_synced = remote
     st.session_state.macro_sentiment = cached.get("sentiment") if isinstance(cached.get("sentiment"), dict) else {}
     st.session_state.macro_auto_sentiment = cached.get("auto_sentiment") if isinstance(cached.get("auto_sentiment"), dict) else {}
@@ -1811,7 +1847,7 @@ def _hydrate_watchlist() -> None:
 
 def _sync_watchlist_tickers() -> None:
     """Save the ticker list to GitHub when it changed, so restarts and the nightly jobs can see it."""
-    tickers = watchlist_store.clean(list((st.session_state.get("macro_added") or {}).keys()))
+    tickers = watchlist_store.clean(list((st.session_state.get("macro_added") or {}).keys()) + list(st.session_state.get("macro_unloaded") or []))
     last = st.session_state.get("macro_synced")
     if tickers == (last or []) or (last is None and not tickers):
         return
@@ -2107,6 +2143,9 @@ def _render_watchlist() -> None:
         insider_by_ticker = {}
     if any(((v or {}).get('summary') or {}).get('insider_buying') for v in insider_by_ticker.values()):
         slot.markdown(_table(insider_by_ticker), unsafe_allow_html=True)
+    waiting = list(st.session_state.get("macro_unloaded") or [])
+    if waiting:
+        st.caption(f"Saved on your watchlist but not loaded just now (Yahoo did not answer): {', '.join(waiting)}. They are kept and retried every minute.")
     st.caption("Click a stock to open its page. Or select an index above for its chart, news, red folder events and constituents.")
     if SHOW_X_SENTIMENT:
         _render_x_import()
@@ -2552,6 +2591,11 @@ def _render_insiders_page() -> None:
     if st.button("← Back to the watchlist", key="macro_insiders_back"):
         _clear_macro_route()
         st.rerun()
+    _render_insiders_section()
+
+
+def _render_insiders_section() -> None:
+    """Congress and company-insider buys: shown under the watchlist on the home page, and on its own page."""
     st.markdown("## Insider and government buys")
     st.caption("Disclosures are delayed by law. Congress members can file up to 45 days after a trade, and company insiders within about two business days. This is information, not a signal to trade.")
     congress, company = st.tabs(["Congress (House)", "Company insiders"])
@@ -2611,7 +2655,6 @@ def render_macro_desk() -> None:
         _render_insiders_page()
         finish_strip()
         return
-    st.markdown(f"[Insider and government buys →]({_link_with_theme('view=insiders')})")
     _render_watchlist()
     st.caption(
         "Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish. "
@@ -2620,7 +2663,8 @@ def render_macro_desk() -> None:
         "Watchlist names are saved to GitHub when a token is set in the app secrets, so they survive a restart. "
         "Sentiment is an input, not a recommendation to trade."
     )
-    finish_strip()
+    finish_strip()  # breadth fills in before the insider tables below are built
+    _render_insiders_section()
 
 
 # Backwards-compatible name: app.py used to import render_research_desk.

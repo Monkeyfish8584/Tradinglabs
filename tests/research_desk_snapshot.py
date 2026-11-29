@@ -678,6 +678,7 @@ def test_watchlist_delete_is_a_link_at_the_end_of_each_row_and_removes_the_stock
         snap = lambda t: {"ticker": t, "name": t + " Inc", "price": 100.0, "currency": "USD", "closes": [90.0] * 60, "closeDates": [], "target": 120.0}
         saved = __import__("builtins").__dict__.setdefault("_wl_saved", [])
         page.load_watchlist_cache = lambda path=None: {"added": {"NVDA": snap("NVDA"), "SAP": snap("SAP")}}
+        page.watchlist_store.read_remote = lambda *a, **k: None  # offline: no saved list
         page.save_watchlist_cache = lambda payload, path=None: saved.append(sorted(payload["added"]))
         page.render_strip_deferred = lambda active_id=None, compact=False: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
@@ -767,6 +768,7 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
         import research_desk_page as page
 
         page.load_watchlist_cache = lambda path=None: {"added": {}}
+        page.watchlist_store.read_remote = lambda *a, **k: None  # offline: no saved list
         page.render_strip_deferred = lambda active_id=None, compact=False: ({}, lambda: None)
         page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
         page.render_calendar = lambda *a, **k: None
@@ -819,9 +821,13 @@ def test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
     caps = " ".join(c.value for c in at2.caption)
     assert "House trades are unavailable" in caps and "Company insider buys are unavailable" in caps
 
+    # The home page now shows the insider and government buys under the watchlist, instead of a link to them.
     at3 = AppTest.from_function(app)
     at3.run(timeout=60)
-    assert any("view=insiders" in m.value for m in at3.markdown)
+    assert not at3.exception
+    assert any("Insider and government buys" in m.value for m in at3.markdown)
+    assert not any("view=insiders" in m.value for m in at3.markdown)
+    assert len(at3.tabs) == 2 and [t.label for t in at3.tabs] == ["Congress (House)", "Company insiders"]
 
 
 def test_red_folder_events_show_a_flag_for_their_country() -> None:
@@ -893,6 +899,7 @@ def test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state() -> N
         importlib.reload(page)  # earlier checks replaced some functions on the module
         calls: list[str] = []
         page.load_watchlist_cache = lambda path=None: {"added": {}}
+        page.watchlist_store.read_remote = lambda *a, **k: None  # offline: no saved list
         page.cached_index_data = lambda i: calls.append("index") or {"id": i, "available": True, "change_pct": 0.1, "weekly_trend": "Bullish", "daily_trend": "Bullish", "four_hour_trend": "Bearish"}
         page.cached_breadth = lambda i: calls.append("breadth") or {"ready": True, "listed": 10, "above50": 6, "new_highs": 1, "new_lows": 0}
         page.cached_red_folder = lambda *a, **k: calls.append("calendar") or {"events": [], "available": True, "partial": False}
@@ -1036,6 +1043,53 @@ def test_four_hour_trend_asks_for_enough_hourly_history() -> None:
         pass
 
 
+def test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried() -> None:
+    import importlib
+    import research_desk_page as page
+
+    page = importlib.reload(page)
+
+    class State(dict):
+        __getattr__ = dict.get
+
+        def __setattr__(self, k, v):
+            self[k] = v
+
+    snap = {"ticker": "X", "name": "X Inc", "price": 1.0, "closes": [1.0] * 60}
+    st_state = State()
+    original = (page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist)
+    try:
+        class FakeSt:
+            session_state = st_state
+
+        page.st = FakeSt()
+        page.load_watchlist_cache = lambda path=None: {"added": {"NVDA": dict(snap, ticker="NVDA")}}
+        page.watchlist_store.read_remote = lambda *a, **k: ["NVDA", "USAR"]
+        page.fetch_new_snapshot = lambda t: (_ for _ in ()).throw(OSError("yahoo down"))
+        saved = []
+        page._remember_watchlist = lambda: saved.append(1)
+        page._hydrate_watchlist()
+        assert sorted(st_state["macro_added"]) == ["NVDA"] and st_state["macro_unloaded"] == ["USAR"]
+        # The list that would be saved still includes the stock that failed to load.
+        written = []
+        page._secret = lambda name: "token"
+        page.watchlist_store.write_remote = lambda tickers, token, http=None, names=None: (written.append(tickers) or (True, ""))
+        page._watchlist_row = lambda snap: {"name": "n"}
+        st_state["macro_synced"] = ["NVDA", "USAR"]
+        st_state["macro_added"] = {"NVDA": snap, "AAPL": snap}
+        page._sync_watchlist_tickers()
+        assert written and "USAR" in written[0] and "AAPL" in written[0]
+        # Retry: not before the wait is over, then it loads and is saved.
+        page.fetch_new_snapshot = lambda t: dict(snap, ticker=t)
+        page._hydrate_watchlist()
+        assert st_state["macro_unloaded"] == ["USAR"]
+        st_state["macro_retry_at"] = 0
+        page._hydrate_watchlist()
+        assert st_state["macro_unloaded"] == [] and "USAR" in st_state["macro_added"] and saved
+    finally:
+        page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist = original
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1155,6 +1209,7 @@ if __name__ == "__main__":
     test_sidebar_starts_closed_on_phones()
     test_index_cards_stack_one_per_row_on_phones()
     test_four_hour_trend_asks_for_enough_hourly_history()
+    test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()
