@@ -957,6 +957,14 @@ def test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history() -> Non
         page.cached_breadth_history = original
 
 
+def test_constituent_names_show_their_ticker_inline() -> None:
+    import research_desk_page as page
+
+    assert page._name_with_ticker("Adobe Inc.", "ADBE") == "Adobe Inc. (ADBE)"
+    assert page._name_with_ticker(None, "ADBE") == "ADBE" and page._name_with_ticker("ADBE", "ADBE") == "ADBE"
+    assert page._name_with_ticker("Adobe Inc.", None) == "Adobe Inc."
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1069,6 +1077,7 @@ if __name__ == "__main__":
     test_page_draws_top_first_and_loads_breadth_last_with_a_loading_state()
     test_sentiment_card_draws_a_52_week_line_from_saved_history()
     test_index_breadth_panel_shows_a_steer_and_chart_from_saved_history()
+    test_constituent_names_show_their_ticker_inline()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()

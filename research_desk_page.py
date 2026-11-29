@@ -1624,6 +1624,14 @@ def _render_price_chart(info: dict, theme: str) -> None:
         st.caption("Price chart unavailable — no daily closes were published.")
 
 
+def _name_with_ticker(name: str | None, symbol: str | None) -> str:
+    """'Adobe Inc. (ADBE)'; just the ticker when there is no name, and no repeat when they are the same."""
+    name, symbol = (name or "").strip(), (symbol or "").strip()
+    if not name or name.upper() == symbol.upper():
+        return symbol or name
+    return f"{name} ({symbol})" if symbol else name
+
+
 def _render_breadth_panel(index_id: str, info: dict) -> None:
     """Underlying breadth: today's gauges with the steer and chart over time, and the first constituents beside them."""
     st.markdown("## Underlying breadth")
@@ -1656,7 +1664,7 @@ def _render_breadth_panel(index_id: str, info: dict) -> None:
         rows = []
         for entry in top:
             rows.append({
-                "Constituent": entry.get("name") or entry.get("symbol"),
+                "Constituent": _name_with_ticker(entry.get("name"), entry.get("symbol")),
                 ">50MA?": _yes_no(entry.get("above50")),
                 "New high?": _yes_no(entry.get("new_high")),
                 "New low?": _yes_no(entry.get("new_low")),
