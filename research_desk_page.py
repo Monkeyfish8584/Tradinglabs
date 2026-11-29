@@ -236,7 +236,9 @@ MACRO_CSS = """
 .md-card-change { font-family: 'DM Mono', monospace; font-weight: 500; float: right; }
 .md-up { color: #15803d; } .md-down { color: #b42318; }
 [class*="st-key-macro_event_"] button { height: auto; min-height: 2.2rem; padding: 0.3rem 0.5rem; }
-[class*="st-key-macro_event_"] button p { white-space: normal; text-align: left; line-height: 1.25; font-size: 0.82rem; }
+[class*="st-key-macro_event_"] button { justify-content: flex-start !important; text-align: left !important; }
+[class*="st-key-macro_event_"] button > div { width: 100%; }
+[class*="st-key-macro_event_"] button p { white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
 .md-pills { display: flex; gap: 0.35rem; margin: 0.45rem 0; }
@@ -870,8 +872,9 @@ def _event_country_html(event: dict) -> str:
 
 
 FLAG_BUTTON_CSS = "".join(
-    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p::before {{ content: ""; display: inline-block; width: 20px; height: 15px; margin-right: 6px; '
-    f'vertical-align: -2px; border-radius: 2px; background: url(https://flagcdn.com/20x15/{flag_code(flag)}.png) center/cover no-repeat; }}\n'
+    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p {{ position: relative; padding-left: 28px; }}\n'
+    f'[class*="st-key-macro_event_{flag_code(flag)}_"] button p::before {{ content: ""; position: absolute; left: 0; top: 0.05em; width: 20px; height: 15px; '
+    f'border-radius: 2px; background: url(https://flagcdn.com/20x15/{flag_code(flag)}.png) center/cover no-repeat; }}\n'
     for flag in sorted(set(EVENT_FLAGS.values()))
     if flag_code(flag)
 )

@@ -994,6 +994,7 @@ def test_flags_are_pictures_not_emoji_where_html_is_allowed() -> None:
     for code in ("us", "gb", "eu", "jp", "cn", "au", "nz", "ca", "ch"):
         assert f'st-key-macro_event_{code}_' in page.MACRO_CSS
     assert page.MACRO_CSS.rstrip().endswith("</style>")
+    assert "position: absolute; left: 0" in page.FLAG_BUTTON_CSS and "padding-left: 28px" in page.FLAG_BUTTON_CSS  # flag in a fixed left column
     card = page._strip_card(page.MACRO_INDICES[0], {"available": False}, False)
     assert "flagcdn.com/20x15/de.png" in card
 
