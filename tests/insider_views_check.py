@@ -28,6 +28,14 @@ def _b(ticker, person, filed, value, company="Co"):
     return {"ticker": ticker, "company": company, "person": person, "filed": filed, "traded": filed, "value": value}
 
 
+def test_congress_buyers_counts_members_and_matches_dotted_tickers():
+    d = {"trades": [_t("BRK.B", "M1", "2026-11-20"), _t("BRK.B", "M2", "2026-11-21"), _t("BRK.B", "M1", "2026-11-22"),
+                    _t("SELL", "M1", "2026-11-20", typ="sell"), _t("OLD", "M1", "2026-01-01")]}
+    out = v.congress_buyers(d, TODAY, 90)
+    assert out == {"BRKB": 2}  # two members (three trades); sells and old filings are not counted
+    assert v.congress_buyers(None, TODAY) == {}
+
+
 def test_company_view_totals_clusters_and_min_value():
     d = {"buys": [_b("AAA", "P1", "2026-11-20", 100000.0), _b("AAA", "P2", "2026-11-21", 50000.0),
                   _b("AAA", "P3", "2026-11-22", None), _b("BBB", "P1", "2026-11-22", 500000.0),

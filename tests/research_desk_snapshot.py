@@ -1057,7 +1057,8 @@ def test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried() -> N
 
     snap = {"ticker": "X", "name": "X Inc", "price": 1.0, "closes": [1.0] * 60}
     st_state = State()
-    original = (page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist)
+    original = (page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist,
+                page._secret, page.watchlist_store.write_remote, page._watchlist_row)
     try:
         class FakeSt:
             session_state = st_state
@@ -1087,7 +1088,44 @@ def test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried() -> N
         page._hydrate_watchlist()
         assert st_state["macro_unloaded"] == [] and "USAR" in st_state["macro_added"] and saved
     finally:
-        page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist = original
+        (page.st, page.load_watchlist_cache, page.watchlist_store.read_remote, page.fetch_new_snapshot, page._remember_watchlist,
+         page._secret, page.watchlist_store.write_remote, page._watchlist_row) = original
+
+
+def test_watchlist_shows_a_congress_buying_tag_with_the_member_count() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    def app() -> None:
+        import sys
+
+        sys.path.insert(0, str(__import__("os").environ["TL_ROOT"]))
+        import research_desk_page as page
+
+        snap = lambda t: {"ticker": t, "name": t + " Inc", "price": 100.0, "currency": "USD", "closes": [90.0] * 60, "closeDates": [], "target": 120.0}
+        page.load_watchlist_cache = lambda path=None: {"added": {"NVDA": snap("NVDA"), "BRK-B": snap("BRK-B"), "SAP": snap("SAP")}}
+        page.watchlist_store.read_remote = lambda *a, **k: None
+        page.save_watchlist_cache = lambda payload, path=None: None
+        page.render_strip_deferred = lambda active_id=None, compact=False: ({}, lambda: None)
+        page.cached_red_folder = lambda *a, **k: {"events": [], "available": True, "partial": False}
+        page.render_calendar = lambda *a, **k: None
+        page.render_event_detail = lambda *a, **k: None
+        page.cached_insider_batch = lambda *a, **k: {}
+        today = page._london_today().isoformat()
+        trade = lambda tk, m: {"asset_code": "ST", "ticker": tk, "asset": tk, "member": m, "filed": today, "traded": today, "type": "buy"}
+        page.cached_house_data = lambda: {"trades": [trade("NVDA", "A"), trade("NVDA", "B"), trade("BRK.B", "A")], "coverage": {}}
+        page._render_insiders_section = lambda: None
+        page.render_macro_desk()
+
+    import os
+
+    os.environ["TL_ROOT"] = str(ROOT)
+    at = AppTest.from_function(app)
+    at.run(timeout=60)
+    assert not at.exception
+    tables = [m.value for m in at.markdown if "md-watchlist" in m.value and "<table" in m.value]
+    table = tables[-1]
+    assert "2 members</span>" in table and "1 member</span>" in table and "Congress buying" in table
+    assert table.count("Congress buying") == 2  # SAP is not a US listing and has no tag
 
 
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
@@ -1210,6 +1248,7 @@ if __name__ == "__main__":
     test_index_cards_stack_one_per_row_on_phones()
     test_four_hour_trend_asks_for_enough_hourly_history()
     test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried()
+    test_watchlist_shows_a_congress_buying_tag_with_the_member_count()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()

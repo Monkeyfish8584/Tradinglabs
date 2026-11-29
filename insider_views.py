@@ -49,6 +49,19 @@ def congress_view(data, today, days=90, kind="buy"):
     return {"summary": summary, "rows": rows}
 
 
+def _norm(ticker):
+    """BRK.B, BRK-B and brkb all match."""
+    return "".join(ch for ch in str(ticker or "").upper() if ch.isalnum())
+
+
+def congress_buyers(data, today, days=90):
+    """{NORMALISED TICKER: number of House members who bought, filed in the last ``days`` days}. Empty when there is no data."""
+    out = {}
+    for row in congress_view(data, today, days, "buy")["summary"]:
+        out[_norm(row["ticker"])] = row["members"]
+    return out
+
+
 def company_view(data, today, days=30, min_value=0):
     """Open-market insider buys filed in the last ``days`` days, with total value at least ``min_value``.
 

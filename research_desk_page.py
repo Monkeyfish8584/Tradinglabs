@@ -1788,6 +1788,7 @@ def save_watchlist_cache(payload: dict, path: Path | None = None) -> None:
 
 
 WATCHLIST_RETRY_SECONDS = 60
+CONGRESS_TAG_DAYS = 90  # the watchlist 'Congress buying' tag looks at House buys filed in this window
 
 
 def _load_snapshots(tickers) -> tuple[dict, list]:
@@ -2082,7 +2083,7 @@ def _render_watchlist() -> None:
     rows.sort(key=lambda row: str(row.get("ticker") or ""))
     us_tickers = tuple(sorted({str(row.get("ticker") or "") for row in rows if sec_symbol(str(row.get("ticker") or ""))}))
     header = "<tr><th>Stock</th><th>Price</th><th>Analyst target</th><th>50MA</th><th>200MA</th><th>Weekly</th><th>Daily</th><th>Fwd P/E</th><th>Sentiment</th><th></th></tr>"
-    def _table(insider_by_ticker: dict) -> str:
+    def _table(insider_by_ticker: dict, congress_by_ticker: dict | None = None) -> str:
         body_rows: list[str] = []
         for row in rows:
             ticker = str(row.get("ticker") or "")
@@ -2120,6 +2121,9 @@ def _render_watchlist() -> None:
             filing = insider_by_ticker.get(ticker) or {}
             if (filing.get("summary") or {}).get("insider_buying"):
                 buying = "<br><span class='md-up'>Insider buying</span>"
+            members = (congress_by_ticker or {}).get(re.sub(r"[^A-Z0-9]", "", ticker.upper()))
+            if members:
+                buying += f"<br><span class='md-up'>Congress buying · {members} member{'s' if members != 1 else ''}</span>"
             stock_href = _link_with_theme("stock=" + urllib.parse.quote(ticker))
             remove_href = _link_with_theme("remove=" + urllib.parse.quote(ticker))
             body_rows.append(
@@ -2141,8 +2145,13 @@ def _render_watchlist() -> None:
         insider_by_ticker = cached_insider_batch(us_tickers, _london_today().isoformat()) if us_tickers else {}
     except Exception:
         insider_by_ticker = {}
-    if any(((v or {}).get('summary') or {}).get('insider_buying') for v in insider_by_ticker.values()):
-        slot.markdown(_table(insider_by_ticker), unsafe_allow_html=True)
+    try:
+        house = cached_house_data() if us_tickers else None
+        congress_by_ticker = insider_views.congress_buyers(house, _london_today(), CONGRESS_TAG_DAYS) if house else {}
+    except Exception:
+        congress_by_ticker = {}
+    if congress_by_ticker or any(((v or {}).get('summary') or {}).get('insider_buying') for v in insider_by_ticker.values()):
+        slot.markdown(_table(insider_by_ticker, congress_by_ticker), unsafe_allow_html=True)
     waiting = list(st.session_state.get("macro_unloaded") or [])
     if waiting:
         st.caption(f"Saved on your watchlist but not loaded just now (Yahoo did not answer): {', '.join(waiting)}. They are kept and retried every minute.")
