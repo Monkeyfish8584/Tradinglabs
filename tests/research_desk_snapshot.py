@@ -810,6 +810,47 @@ def test_red_folder_events_show_a_flag_for_their_country() -> None:
     assert page._event_country_text({}) == ""
 
 
+def test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_failure() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    def app() -> None:
+        import os, sys
+
+        sys.path.insert(0, os.environ["TL_ROOT"])
+        import streamlit as st
+        import research_desk_page as page
+        import watchlist_store as ws
+
+        page._secret = lambda name: "tok" if os.environ.get("TL_TOKEN") else None
+        saved = []
+        ws.write_remote = lambda tickers, token, http=None: (saved.append(list(tickers)) or True, "Saved.")
+        st.session_state.macro_added = {"nvda": {}, "MSFT": {}} if os.environ.get("TL_HAVE") else {}
+        if "macro_synced" not in st.session_state:
+            st.session_state.macro_synced = None if os.environ.get("TL_UNREAD") else ["AAPL"]
+        page._sync_watchlist_tickers()
+        page._sync_watchlist_tickers()  # second call: nothing changed, so no second write
+        st.write(f"saved={saved}")
+
+    import os
+
+    os.environ["TL_ROOT"] = str(ROOT)
+    for key in ("TL_TOKEN", "TL_HAVE", "TL_UNREAD"):
+        os.environ.pop(key, None)
+    at = AppTest.from_function(app); at.run(timeout=60)
+    assert "saved=[]" in at.markdown[0].value  # no token: nothing written
+
+    os.environ["TL_TOKEN"] = "1"; os.environ["TL_HAVE"] = "1"
+    at = AppTest.from_function(app); at.run(timeout=60)
+    assert not at.exception and "saved=[['NVDA', 'MSFT']]" in at.markdown[0].value  # cleaned, written once
+
+    os.environ.pop("TL_HAVE")  # an empty list never overwrites a saved one we could not read
+    os.environ["TL_UNREAD"] = "1"
+    at = AppTest.from_function(app); at.run(timeout=60)
+    assert "saved=[]" in at.markdown[0].value
+    for key in ("TL_TOKEN", "TL_UNREAD"):
+        os.environ.pop(key, None)
+
+
 def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
     from research_desk_page import MACRO_THEME_CSS
 
@@ -856,5 +897,6 @@ if __name__ == "__main__":
     test_house_trades_table_shows_matches_coverage_and_the_unavailable_state()
     test_insiders_page_renders_both_tabs_escapes_text_and_handles_missing_data()
     test_red_folder_events_show_a_flag_for_their_country()
+    test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_failure()
     test_dark_and_light_themes_style_the_sidebar_and_buttons()
     print("Macro Desk checks passed.")

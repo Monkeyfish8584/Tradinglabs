@@ -63,6 +63,7 @@ import streamlit as st
 
 import house_trades
 import insider_views
+import watchlist_store
 
 from macro_desk_insights import (
     fetch_bluesky_posts,
@@ -1477,10 +1478,39 @@ def _hydrate_watchlist() -> None:
     if st.session_state.get("macro_hydrated"):
         return
     cached = load_watchlist_cache()
-    st.session_state.macro_added = cached.get("added") or {}
+    added = cached.get("added") or {}
+    remote = watchlist_store.read_remote()
+    if not added and remote:
+        # The app restarted and lost its local copy: rebuild from the saved ticker list.
+        def one(ticker: str):
+            try:
+                return ticker, fetch_new_snapshot(ticker)
+            except Exception:
+                return ticker, None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            added = {t: snap for t, snap in pool.map(one, remote) if snap}
+    st.session_state.macro_added = added
+    st.session_state.macro_synced = remote if remote is not None else (list(added) if added else None)
     st.session_state.macro_sentiment = cached.get("sentiment") if isinstance(cached.get("sentiment"), dict) else {}
     st.session_state.macro_auto_sentiment = cached.get("auto_sentiment") if isinstance(cached.get("auto_sentiment"), dict) else {}
     st.session_state.macro_hydrated = True
+
+
+def _sync_watchlist_tickers() -> None:
+    """Save the ticker list to GitHub when it changed, so restarts and the nightly jobs can see it."""
+    tickers = watchlist_store.clean(list((st.session_state.get("macro_added") or {}).keys()))
+    last = st.session_state.get("macro_synced")
+    if tickers == (last or []) or (last is None and not tickers):
+        return
+    token = _secret("WATCHLIST_GITHUB_TOKEN")
+    if not token:
+        return
+    ok, message = watchlist_store.write_remote(tickers, token)
+    if ok:
+        st.session_state.macro_synced = tickers
+    else:
+        st.warning(f"The watchlist is saved on this app but could not be synced to GitHub. {message}")
 
 
 def _remember_watchlist() -> None:
@@ -1492,6 +1522,7 @@ def _remember_watchlist() -> None:
         })
     except OSError:
         st.warning("The new watchlist is showing, but it could not be saved for the next page load.")
+    _sync_watchlist_tickers()
 
 
 def _watchlist_row(snapshot: dict) -> dict:
