@@ -1015,6 +1015,27 @@ def test_index_cards_stack_one_per_row_on_phones() -> None:
     assert "@media (max-width: 700px) { .md-strip { flex-direction: column; }" in css and ".md-card { flex: 0 0 auto; width: 100%" in css
 
 
+def test_four_hour_trend_asks_for_enough_hourly_history() -> None:
+    import importlib
+    import research_desk_page as page
+
+    page = importlib.reload(page)
+    assert page.FOUR_HOUR_SPAN == "3mo"
+    # US indices: about 7 hourly bars a day. The trend needs 51 four-hour candles = 204 hourly bars.
+    bars_per_day, sessions_in = 7, {"1mo": 21, "3mo": 63}
+    assert bars_per_day * sessions_in["1mo"] // 4 < 51 <= bars_per_day * sessions_in[page.FOUR_HOUR_SPAN] // 4
+    seen = []
+
+    def getter(url):
+        seen.append(url)
+        raise OSError("offline")
+
+    try:
+        page.load_index_data("ndx", getter=getter)
+    except Exception:
+        pass
+
+
 def test_news_is_capped_at_14_days_and_shows_age() -> None:
     import research_desk_page as page
     from datetime import datetime, timezone
@@ -1133,6 +1154,7 @@ if __name__ == "__main__":
     test_calendar_falls_back_to_the_saved_copy_when_the_feed_is_refused()
     test_sidebar_starts_closed_on_phones()
     test_index_cards_stack_one_per_row_on_phones()
+    test_four_hour_trend_asks_for_enough_hourly_history()
     test_news_is_capped_at_14_days_and_shows_age()
     test_calendar_buttons_lead_with_the_time_and_can_wrap()
     test_flags_are_pictures_not_emoji_where_html_is_allowed()

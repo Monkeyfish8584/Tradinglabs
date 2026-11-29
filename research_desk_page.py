@@ -101,6 +101,9 @@ from research_desk_quotes import (
 # Config — the spec's calculation defaults, in one place (spec section 4).
 # ---------------------------------------------------------------------------
 TREND_EMA_PERIOD = 50
+# The 4H trend needs 51 four-hour candles, i.e. 204 hourly bars. US indices trade 7 hourly bars a day, so one month (about 150 bars) was
+# not enough and the US pills read Unavailable; three months gives about 440. Yahoo serves hourly history for up to two years.
+FOUR_HOUR_SPAN = "3mo"
 BREADTH_SMA_PERIOD = 50
 CHART_SESSIONS = 60
 CALENDAR_DAYS = 7
@@ -480,7 +483,7 @@ def load_index_data(index_id: str, getter=None) -> dict:
     except QuoteError:
         daily5 = daily
     try:
-        hourly = fetch_candles(symbol, interval="60m", span="1mo", getter=getter)
+        hourly = fetch_candles(symbol, interval="60m", span=FOUR_HOUR_SPAN, getter=getter)
         four_hour = _trend_from_candles(_aggregate_4h(hourly))
     except QuoteError:
         four_hour = None
