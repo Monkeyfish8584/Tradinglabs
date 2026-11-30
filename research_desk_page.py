@@ -856,6 +856,44 @@ def load_macro_breadth(index_id: str, getter=None) -> dict:
     return summary
 
 
+def load_weekly_breadth(index_id: str, getter=None) -> dict:
+    """Breadth on weekly candles: above the 50-week MA, new weekly highs and lows vs the previous week.
+
+    The current (part-formed) week counts, like today's session in the daily gauges.
+    """
+    symbols = cached_constituents(index_id).get("symbols") or []
+    if not symbols:
+        return {"ready": False}
+    get = getter or fetch_text
+
+    def one(symbol: str) -> dict | None:
+        try:
+            candles = fetch_candles(symbol, interval="1wk", span="2y", getter=get)
+        except Exception:
+            return None
+        closes = [float(c["close"]) for c in candles if isinstance(c.get("close"), (int, float)) and not isinstance(c.get("close"), bool)]
+        if len(closes) < BREADTH_SMA_PERIOD + 1 or len(candles) < 2:
+            return None
+        average = sma(closes, BREADTH_SMA_PERIOD)
+        if average is None:
+            return None
+        new_high, new_low = session_extreme(candles[-1], candles[-2])
+        return {"above50": closes[-1] > average, "new_high": new_high, "new_low": new_low}
+
+    if getter is None and len(symbols) > 1:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            per_symbol = list(pool.map(one, symbols))
+    else:
+        per_symbol = [one(symbol) for symbol in symbols]
+    return breadth_summary(index_id, per_symbol)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_weekly_breadth(index_id: str) -> dict:
+    """Weekly breadth, recalculated at most hourly."""
+    return load_weekly_breadth(index_id)
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def cached_breadth(index_id: str) -> dict:
     """Breadth, recalculated at most every 30 minutes."""
@@ -1795,6 +1833,7 @@ def _render_breadth_panel(index_id: str, info: dict) -> None:
         st.caption(f"Coverage: {breadth.get('measured')} of {listed} listed constituents measured. A constituent with no usable closes is left out of the counts.")
     with right:
         _render_breadth_history(index_id, above_pct if listed else None)
+    _render_weekly_gauges(index_id)
     top, heading, note = _largest_constituents(breadth)
     if top:
         st.markdown(f"**{heading}**")
@@ -1808,6 +1847,28 @@ def _render_breadth_panel(index_id: str, info: dict) -> None:
                 "New low?": _yes_no(entry.get("new_low")),
             })
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+
+def _render_weekly_gauges(index_id: str) -> None:
+    st.markdown("**Weekly breadth**")
+    try:
+        weekly = cached_weekly_breadth(index_id)
+    except Exception:
+        weekly = {"ready": False}
+    if not weekly.get("ready"):
+        st.caption("Weekly breadth unavailable — not enough weekly constituent data was published.")
+        return
+    listed = int(weekly.get("listed") or 0)
+    rows = (
+        ("Above 50-week MA", int(weekly.get("above50") or 0), "#2563eb"),
+        ("New weekly highs vs previous week", int(weekly.get("new_highs") or 0), "#15803d"),
+        ("New weekly lows vs previous week", int(weekly.get("new_lows") or 0), "#b42318"),
+    )
+    for label, count, colour in rows:
+        pct = (count / listed * 100) if listed else 0
+        st.markdown(f"{label} <span class='md-breadth-num' style='float:right'>{count} / {listed}</span>", unsafe_allow_html=True)
+        st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{pct:.0f}%;background:{colour}"></div></div>', unsafe_allow_html=True)
+    st.caption(f"Coverage: {weekly.get('measured')} of {listed} measured on weekly candles. The current week is still forming.")
 
 
 def _largest_constituents(breadth: dict, count: int = 10) -> tuple[list[dict], str, str]:

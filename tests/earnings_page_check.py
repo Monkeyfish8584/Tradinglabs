@@ -41,6 +41,23 @@ def test_watchlist_cell():
     assert page._watchlist_earnings_cell("ZZZ", None, st) == "—"
 
 
+def test_weekly_breadth_counts():
+    import json
+    page.cached_constituents = lambda i: {"symbols": ["UP", "DOWN", "NEW"], "names": []}
+    def series(trend, n=60):
+        out = []
+        for k in range(n):
+            c = 100 + trend * k
+            out.append({"timestamp": 1700000000 + k * 604800, "c": c})
+        return out
+    def body(sym):
+        rows = {"UP": series(1), "DOWN": series(-1), "NEW": series(1, 10)}[sym]
+        return json.dumps({"chart": {"result": [{"timestamp": [r["timestamp"] for r in rows], "indicators": {"quote": [{"close": [r["c"] for r in rows], "high": [r["c"] + 1 for r in rows], "low": [r["c"] - 1 for r in rows]}]}}]}})
+    getter = lambda url: body([s for s in ("UP", "DOWN", "NEW") if "/" + s + "?" in url][0])
+    res = page.load_weekly_breadth("x", getter=getter)
+    assert res["listed"] == 3 and res["measured"] == 2 and res["above50"] == 1 and res["new_highs"] == 1 and res["new_lows"] == 1, res
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
