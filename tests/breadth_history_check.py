@@ -55,6 +55,27 @@ def test_nightly_keeps_the_previous_result_when_too_few_constituents_measured():
     assert data["indices"]["x"] == before
 
 
+def test_nightly_adds_weekly_history_and_skips_it_when_thin():
+    weekly = [{"date": f"2025-{(i // 4) + 1:02d}-{(i % 4) * 7 + 1:02d}", "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i} for i in range(60)]
+    daily = [dict(c) for c in weekly]
+
+    def wk(sym):
+        if sym == "BAD":
+            raise OSError("no data")
+        return weekly
+
+    data = {}
+    bn.run(data, ["x"], lambda i: ["A", "B", "C"], lambda s: daily, wk)
+    weeks = data["indices"]["x"]["weekly_days"]
+    assert weeks and weeks[-1]["n"] == 3 and weeks[-1]["above50"] == 3
+    data = {}
+    bn.run(data, ["x"], lambda i: ["BAD", "BAD", "A"], lambda s: daily, wk)  # weekly thin: no weekly key
+    assert "weekly_days" not in data["indices"]["x"]
+    data = {}
+    bn.run(data, ["x"], lambda i: ["A", "B", "C"], lambda s: daily)  # no weekly getter: unchanged shape
+    assert "weekly_days" not in data["indices"]["x"]
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

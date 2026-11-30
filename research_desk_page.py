@@ -1427,7 +1427,7 @@ def cached_breadth_history(index_id: str) -> dict:
         return {}
 
 
-def build_breadth_figure(days: list[dict], theme: str, show_highs_lows: bool = False, window: int = 10):
+def build_breadth_figure(days: list[dict], theme: str, show_highs_lows: bool = False, window: int = 10, ma_label: str = "50-day MA"):
     """Breadth over time: share above the 50-day average as the main line, new highs and lows optional. None when there is too little."""
     import plotly.graph_objects as go
 
@@ -1435,7 +1435,7 @@ def build_breadth_figure(days: list[dict], theme: str, show_highs_lows: bool = F
         return None
     dark = theme == "Dark"
     fig = go.Figure()
-    lines = [("above50", "Above 50-day MA", "#2563eb", 3)]
+    lines = [("above50", f"Above {ma_label}", "#2563eb", 3)]
     if show_highs_lows:
         lines += [("highs", "New highs", "#15803d", 1.5), ("lows", "New lows", "#b42318", 1.5)]
     for key, name, colour, width in lines:
@@ -1859,16 +1859,35 @@ def _render_weekly_gauges(index_id: str) -> None:
         st.caption("Weekly breadth unavailable — not enough weekly constituent data was published.")
         return
     listed = int(weekly.get("listed") or 0)
-    rows = (
-        ("Above 50-week MA", int(weekly.get("above50") or 0), "#2563eb"),
-        ("New weekly highs vs previous week", int(weekly.get("new_highs") or 0), "#15803d"),
-        ("New weekly lows vs previous week", int(weekly.get("new_lows") or 0), "#b42318"),
-    )
-    for label, count, colour in rows:
-        pct = (count / listed * 100) if listed else 0
-        st.markdown(f"{label} <span class='md-breadth-num' style='float:right'>{count} / {listed}</span>", unsafe_allow_html=True)
-        st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{pct:.0f}%;background:{colour}"></div></div>', unsafe_allow_html=True)
-    st.caption(f"Coverage: {weekly.get('measured')} of {listed} measured on weekly candles. The current week is still forming.")
+    left, right = st.columns(2)
+    with left:
+        rows = (
+            ("Above 50-week MA", int(weekly.get("above50") or 0), "#2563eb"),
+            ("New weekly highs vs previous week", int(weekly.get("new_highs") or 0), "#15803d"),
+            ("New weekly lows vs previous week", int(weekly.get("new_lows") or 0), "#b42318"),
+        )
+        for label, count, colour in rows:
+            pct = (count / listed * 100) if listed else 0
+            st.markdown(f"{label} <span class='md-breadth-num' style='float:right'>{count} / {listed}</span>", unsafe_allow_html=True)
+            st.markdown(f'<div class="md-gauge-track" style="height:10px"><div class="md-gauge-fill" style="width:{pct:.0f}%;background:{colour}"></div></div>', unsafe_allow_html=True)
+        st.caption(f"Coverage: {weekly.get('measured')} of {listed} measured on weekly candles. The current week is still forming.")
+    with right:
+        _render_weekly_history(index_id)
+
+
+def _render_weekly_history(index_id: str) -> None:
+    try:
+        weeks = cached_breadth_history(index_id).get("weekly_days") or []
+    except Exception:
+        weeks = []
+    if not weeks:
+        st.caption("Weekly breadth history is not available yet. The nightly job adds it on its next run.")
+        return
+    show = st.checkbox("Also show new weekly highs and lows", key=f"breadth_weekly_hl_{index_id}")
+    fig = build_breadth_figure(weeks, _current_theme(), show_highs_lows=show, window=4, ma_label="50-week MA")
+    if fig is not None:
+        st.plotly_chart(fig, use_container_width=True, key=f"breadth_weekly_hist_{index_id}")
+    st.caption(f"Four-week averages, last {len(weeks)} weeks to {weeks[-1]['date']}. Uses today's constituent list for past weeks.")
 
 
 def _largest_constituents(breadth: dict, count: int = 10) -> tuple[list[dict], str, str]:
