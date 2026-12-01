@@ -8,6 +8,7 @@ free weekly calendar JSON for high-impact (red-folder) events.
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
 import copy
 import json
 import math
@@ -628,7 +629,7 @@ FF_CALENDAR_SOURCE = "Forex Factory economic calendar"
 
 
 def parse_ff_calendar(payload: object) -> list[dict]:
-    """High-impact events from a Forex Factory calendar JSON payload.
+    """High (red) and Medium (orange) impact events from a Forex Factory calendar JSON payload.
 
     Returns ``{"title", "country", "date", "impact", "forecast",
     "previous", "actual"}`` with ``date`` an aware datetime and ``impact``
@@ -641,7 +642,8 @@ def parse_ff_calendar(payload: object) -> list[dict]:
     for item in payload:
         if not isinstance(item, dict):
             continue
-        if str(item.get("impact") or "").strip() != "High":
+        impact = str(item.get("impact") or "").strip()
+        if impact not in ("High", "Medium"):
             continue
         title = str(item.get("title") or "").strip()
         country = str(item.get("country") or "").strip().upper()
@@ -659,7 +661,7 @@ def parse_ff_calendar(payload: object) -> list[dict]:
                 "title": title,
                 "country": country,
                 "date": when,
-                "impact": "High",
+                "impact": impact,
                 "forecast": str(item.get("forecast") or "").strip(),
                 "previous": str(item.get("previous") or "").strip(),
                 "actual": str(item.get("actual") or "").strip(),
@@ -728,6 +730,8 @@ def fetch_red_folder_events(
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     end = moment + timedelta(days=days_ahead)
+    # Start at London midnight, so today's releases that are already out stay on the list.
+    start = moment.astimezone(ZoneInfo("Europe/London")).replace(hour=0, minute=0, second=0, microsecond=0)
     wanted = {
         code.strip().upper() for code in (currencies or ()) if code and code.strip()
     }
@@ -746,7 +750,7 @@ def fetch_red_folder_events(
     for event in sorted(events, key=lambda item: item["date"]):
         if wanted and event["country"] not in wanted:
             continue
-        if not moment <= event["date"] <= end:
+        if not start <= event["date"] <= end:
             continue
         key = (event["date"].isoformat(), event["country"], event["title"])
         if key in seen:

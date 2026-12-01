@@ -9,6 +9,8 @@ symbol search, candles, news RSS, Yahoo chart) still apply.
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -159,8 +161,9 @@ def test_red_folder_events_are_high_impact_only() -> None:
         {"title": "CPI", "country": "USD", "date": "2026-12-01T13:30:00-05:00", "impact": "High", "forecast": "3.1%", "previous": "3.0%", "actual": ""},
         {"title": "Retail Sales", "country": "USD", "date": "2026-12-01T13:30:00-05:00", "impact": "Medium", "forecast": "", "previous": "", "actual": ""},
     ]
+    payload.append({"title": "Bank Holiday", "country": "GBP", "date": "2026-12-01T00:00:00-05:00", "impact": "Low", "forecast": "", "previous": "", "actual": ""})
     events = parse_ff_calendar(payload)
-    assert len(events) == 1
+    assert [e["impact"] for e in events] == ["High", "Medium"]  # red and orange kept, low dropped
     assert events[0]["title"] == "CPI"
     assert events[0]["forecast"] == "3.1%"
     assert events[0]["actual"] == ""
@@ -170,7 +173,7 @@ def test_red_folder_events_are_high_impact_only() -> None:
 
     result = fetch_red_folder_events(getter=getter, now=datetime(2026, 11, 26, tzinfo=timezone.utc))
     assert result["available"] is True
-    assert len(result["events"]) == 1
+    assert len(result["events"]) == 2
 
 
 def test_event_notes_are_generic_not_invented() -> None:
@@ -178,7 +181,7 @@ def test_event_notes_are_generic_not_invented() -> None:
     assert "inflation" in expected.lower()
     assert "3.1%" not in expected and "3.1%" not in reaction
     expected, _ = event_notes("Something nobody has named")
-    assert expected.startswith("What it measures: a high-impact economic release.")
+    assert expected.startswith("What it measures: a market-moving economic release.")
 
 
 def test_macro_desk_replaces_research_desk() -> None:
@@ -1200,6 +1203,25 @@ def test_dark_and_light_themes_style_the_sidebar_and_buttons() -> None:
         assert "stSidebar" in css and ".stButton button" in css and "table.md-watchlist a" in css
 
 
+def test_medium_events_included_and_todays_past_releases_kept():
+    import importlib.util
+    from datetime import datetime, timezone
+    spec = importlib.util.spec_from_file_location("quotes_fresh", os.path.join(os.path.dirname(__file__), "..", "research_desk_quotes.py"))
+    q = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(q)  # fresh copy: earlier tests stub the shared module
+    feed = [
+        {"title": "ISM Manufacturing PMI", "country": "USD", "date": "2026-12-01T10:00:00-05:00", "impact": "Medium", "forecast": "55", "previous": "55.5"},
+        {"title": "CPI Flash Estimate y/y", "country": "EUR", "date": "2026-12-01T05:00:00-05:00", "impact": "Medium"},
+        {"title": "Low thing", "country": "USD", "date": "2026-12-01T10:00:00-05:00", "impact": "Low"},
+        {"title": "NFP", "country": "USD", "date": "2026-12-04T08:30:00-05:00", "impact": "High"},
+    ]
+    assert [e["impact"] for e in q.parse_ff_calendar(feed)] == ["Medium", "Medium", "High"]
+    getter = lambda url: json.dumps(feed) if "thisweek" in url else "not json"
+    now = datetime(2026, 12, 1, 12, 46, tzinfo=timezone.utc)  # 10:00 UTC CPI is already out
+    titles = [e["title"] for e in q.fetch_red_folder_events(getter=getter, now=now)["events"]]
+    assert titles == ["CPI Flash Estimate y/y", "ISM Manufacturing PMI", "NFP"], titles
+
+
 if __name__ == "__main__":
     test_macro_indices_are_five_in_spec_order()
     test_ema_trend_bullish_when_above_rising_ema()
@@ -1208,6 +1230,7 @@ if __name__ == "__main__":
     test_session_extreme_compares_the_previous_session()
     test_strip_card_shows_the_lows_gauge()
     test_event_index_mapping_per_spec()
+    test_medium_events_included_and_todays_past_releases_kept()
     test_calendar_days_is_seven_with_weekends()
     test_red_folder_events_are_high_impact_only()
     test_event_notes_are_generic_not_invented()

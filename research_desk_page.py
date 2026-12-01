@@ -173,7 +173,7 @@ EVENT_NOTES: tuple[tuple[str, str, str], ...] = (
      "Typical reaction: a strong print can lift rate expectations and the currency; a weak one can do the opposite."),
 )
 GENERIC_EVENT_NOTE = (
-    "What it measures: a high-impact economic release. The forecast and previous readings above are the numbers to watch against the actual when it lands.",
+    "What it measures: a market-moving economic release. The forecast and previous readings above are the numbers to watch against the actual when it lands.",
     "Typical reaction: high-impact releases can move the affected currency and its indices sharply in the first minutes after release.",
 )
 
@@ -959,8 +959,9 @@ def render_event_detail() -> None:
     when = event.get("date")
     when_text = when.astimezone(LONDON).strftime("%a %d %b, %H:%M") if isinstance(when, datetime) else str(when or "")
     expected, reaction = event_notes(str(event.get("title") or ""))
-    st.markdown("### 🔴 " + html.escape(str(event.get("title") or "")))
-    st.markdown(f"{html.escape(when_text)} · {_event_country_html(event)} · High impact", unsafe_allow_html=True)
+    medium = event.get("impact") == "Medium"
+    st.markdown(("### 🟠 " if medium else "### 🔴 ") + html.escape(str(event.get("title") or "")))
+    st.markdown(f"{html.escape(when_text)} · {_event_country_html(event)} · {'Medium' if medium else 'High'} impact", unsafe_allow_html=True)
     cols = st.columns(3)
     cols[0].metric("Forecast", str(event.get("forecast") or "–"))
     cols[1].metric("Previous", str(event.get("previous") or "–"))
@@ -1065,10 +1066,11 @@ def render_calendar(calendar: dict | None, index_id: str | None = None, heading:
             if day["weekend"]:
                 st.caption("Weekend")
             elif not day["events"]:
-                st.caption("Nothing red")
+                st.caption("Nothing listed")
             for event in day["events"]:
                 when = event["date"].astimezone(LONDON).strftime("%H:%M")
-                label = f"{when} {event.get('country') or ''} · {event.get('title') or ''}"
+                dot = "🟠 " if event.get("impact") == "Medium" else ""
+                label = f"{when} {event.get('country') or ''} · {dot}{event.get('title') or ''}"
                 flag_key = flag_code(event_flag(event)) or "x"
                 if st.button(label, key=f"macro_event_{flag_key}_{_event_key(event)}", width="stretch"):
                     st.session_state.macro_event = _event_key(event)
@@ -1110,11 +1112,11 @@ def render_red_folder_list(calendar: dict | None, index_id: str) -> None:
     events = [e for e in calendar_days(calendar) for e in e["events"]] if calendar else []
     mine = [e for e in events if index_id in affected_indices(e)]
     if not mine:
-        st.caption(f"No high-impact (red-folder) events for {item['label']} in the next 7 days.")
+        st.caption(f"No red or orange folder events for {item['label']} in the next 7 days.")
         return
     for event in mine:
         when = event["date"].astimezone(LONDON).strftime("%a %d %b, %H:%M") if isinstance(event.get("date"), datetime) else ""
-        if st.button(f"{event.get('title') or ''} — {when} · {_event_country_text(event)}", key=f"macro_list_event_{_event_key(event)}", width="stretch"):
+        if st.button(f"{'🟠 ' if event.get('impact') == 'Medium' else ''}{event.get('title') or ''} — {when} · {_event_country_text(event)}", key=f"macro_list_event_{_event_key(event)}", width="stretch"):
             st.session_state.macro_event = _event_key(event)
             st.session_state.macro_calendar = calendar
             st.rerun()
@@ -2853,7 +2855,7 @@ def render_macro_desk() -> None:
     st.caption(
         "Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish. "
         "Breadth and trends are recalculated at most every 5 minutes for indices and every 30 minutes for breadth. "
-        "Red-folder events are high-impact only, from the Forex Factory calendar, in UK time. "
+        "Calendar events are Forex Factory's red (high) and orange (medium) folders, in UK time; orange ones carry a 🟠. "
         "Watchlist names are saved to GitHub when a token is set in the app secrets, so they survive a restart. "
         "Sentiment is an input, not a recommendation to trade."
     )

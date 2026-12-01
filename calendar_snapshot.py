@@ -2,6 +2,7 @@
 Pure functions, no Streamlit. A scheduled job writes calendar.json; the page reads it as a fallback.
 """
 import json
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
 
 DATA_URL = "https://raw.githubusercontent.com/Monkeyfish8584/tradinglabs/calendar-data/calendar.json"
@@ -28,7 +29,7 @@ def deserialize(items):
             when = datetime.fromisoformat(str(item["date"]))
             if when.tzinfo is None:
                 when = when.replace(tzinfo=timezone.utc)
-            out.append({"title": str(item["title"]), "country": str(item["country"]).upper(), "date": when, "impact": "High",
+            out.append({"title": str(item["title"]), "country": str(item["country"]).upper(), "date": when, "impact": item.get("impact") if item.get("impact") in ("High", "Medium") else "High",
                         "forecast": str(item.get("forecast") or ""), "previous": str(item.get("previous") or ""), "actual": str(item.get("actual") or "")})
         except (KeyError, TypeError, ValueError):
             continue
@@ -46,7 +47,8 @@ def merge(old, new, now, keep_past_days=KEEP_PAST_DAYS):
 
 def window(events, now, days=7):
     end = now + timedelta(days=days)
-    return [e for e in events if now <= e["date"] <= end]
+    start = now.astimezone(ZoneInfo("Europe/London")).replace(hour=0, minute=0, second=0, microsecond=0)  # today's earlier releases stay
+    return [e for e in events if start <= e["date"] <= end]
 
 
 def fill_from_saved(live, saved_events, saved_at, now):
