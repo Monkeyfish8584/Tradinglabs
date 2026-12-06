@@ -58,6 +58,18 @@ def test_weekly_breadth_counts():
     assert res["listed"] == 3 and res["measured"] == 2 and res["above50"] == 1 and res["new_highs"] == 1 and res["new_lows"] == 1, res
 
 
+def test_health_panel_renders_and_formats():
+    import fundamentals as f
+    assert page._millions(361808) == "$361.8B" and page._millions(2_500_000) == "$2.50T" and page._millions(-950) == "-$950M" and page._millions(None) == "—"
+    sys.path.insert(0, os.path.dirname(__file__))
+    import fundamentals_check as fc
+    data = f.parse_fundamentals(*fc.pages())
+    page.cached_fundamentals = lambda t: data
+    page._render_health_and_valuation("NVDA", {"forwardPE": 25.0}, "$")
+    page.cached_fundamentals = lambda t: None
+    page._render_health_and_valuation("SHEL.L", {}, "£")
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

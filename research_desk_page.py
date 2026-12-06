@@ -68,6 +68,7 @@ import sentiment_history
 import breadth_history
 import calendar_snapshot
 import earnings_dates
+import fundamentals
 import watchlist_store
 
 from macro_desk_insights import (
@@ -2540,6 +2541,58 @@ def _render_government_block(ticker: str) -> None:
         st.caption(f"Showing the latest {len(shown)} of {len(rows)} trades.")
 
 
+@st.cache_data(ttl=43200, show_spinner=False)
+def cached_fundamentals(ticker: str) -> dict | None:
+    """Financial statements and ratios for one stock, or None when the source has none or refuses."""
+    try:
+        return fundamentals.fetch_fundamentals(ticker)
+    except Exception:
+        return None
+
+
+def _millions(value, symbol: str = "$") -> str:
+    """Statement figures are in millions of the reporting currency."""
+    if not isinstance(value, (int, float)):
+        return "—"
+    sign = "-" if value < 0 else ""
+    v = abs(value)
+    if v >= 1_000_000:
+        return f"{sign}{symbol}{v / 1_000_000:.2f}T"
+    if v >= 1_000:
+        return f"{sign}{symbol}{v / 1_000:.1f}B"
+    return f"{sign}{symbol}{v:,.0f}M"
+
+
+STATUS_ICON = {"ok": "✅", "warn": "⚠️", "bad": "❌", "na": "➖"}
+
+
+def _render_health_and_valuation(ticker: str, snapshot: dict, symbol: str) -> None:
+    data = cached_fundamentals(ticker)
+    st.markdown("### Financial health")
+    if not data:
+        st.caption("Financial statements are not available for this ticker from the free source (UK-listed shares often are not). This is not a verdict on the company.")
+        return
+    for check in fundamentals.assess(data):
+        st.markdown(f"{STATUS_ICON[check['status']]} **{html.escape(check['title'])}** — {html.escape(check['detail'])}")
+    columns = (data.get("columns") or [])[:5]
+    lines = (("Revenue", "revenue"), ("Net income", "net_income"), ("Operating cash flow", "operating_cash_flow"), ("Free cash flow", "free_cash_flow"), ("Total debt", "total_debt"))
+    body = []
+    for label, key in lines:
+        series = data.get(key) or []
+        cells = "".join(f"<td class='md-mono'>{html.escape(_millions(series[i] if i < len(series) else None, symbol))}</td>" for i in range(len(columns)))
+        body.append(f"<tr><td>{label}</td>{cells}</tr>")
+    st.markdown(_table_html(["", *columns], body), unsafe_allow_html=True)
+    st.caption("The three statements in one view: income (revenue, profit), balance sheet (debt) and cash flow. TTM is the last 12 months. Banks and other financial companies carry debt by design, so judge the debt check differently for them.")
+    st.markdown("### Valuation")
+    view = fundamentals.pe_view(data, (snapshot or {}).get("forwardPE"))
+    st.markdown(f"**P/E ratio (price to earnings)** — {html.escape(view['verdict'] or 'Not available.')}")
+    forward = view.get("forward")
+    if isinstance(forward, (int, float)) and forward > 0:
+        st.markdown(f"Forward P/E (analysts' next-12-month earnings): **{forward:.1f}x**")
+    if view.get("history"):
+        st.caption("Fiscal-year P/Es: " + ", ".join(f"{v:.1f}x" for v in view["history"]) + ". A higher P/E suggests strong growth is expected; a lower one, lower expectations or an undervalued stock. An industry average is not in the free data source, so compare with similar companies yourself.")
+
+
 def _render_stock_page(ticker: str) -> None:
     """One watchlist stock: price, sentiment, news, insider filings."""
     if st.button("← Back to the watchlist", key="macro_stock_back"):
@@ -2570,6 +2623,7 @@ def _render_stock_page(ticker: str) -> None:
         f"</div>",
         unsafe_allow_html=True,
     )
+    _render_health_and_valuation(ticker, snapshot, symbol)
     left, right = st.columns(2)
     with left:
         _render_sentiment_card(ticker, ticker, f"{ticker} {row.get('name') or ''} stock", "$" + ticker)
