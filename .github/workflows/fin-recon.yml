@@ -1,0 +1,25 @@
+name: Fin recon
+on:
+  push:
+    branches: [fin-recon]
+permissions:
+  contents: write
+jobs:
+  recon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python3 scripts/fin_recon.py
+      - name: Publish samples
+        run: |
+          git config user.name "recon-bot"
+          git config user.email "recon-bot@users.noreply.github.com"
+          git checkout --orphan fin-recon-data
+          git rm -rf . >/dev/null 2>&1 || true
+          git add -f recon
+          git commit -qm "Fin recon samples"
+          git push -f origin fin-recon-data
