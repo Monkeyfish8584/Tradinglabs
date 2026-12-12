@@ -49,6 +49,24 @@ def test_write_updates_existing_file_with_sha_and_reports_refusals():
     assert w.write_remote(["AAPL"], None)[0] is False
 
 
+def test_merge_save_keeps_other_tabs_changes():
+    saved = {"tickers": ["USAR", "NVDA", "UUUU"], "names": {"UUUU": "Energy Fuels"}}
+    puts = []
+    def http(method, url, body, token):
+        if method == "GET": return {"sha": "s", "content": base64.b64encode(json.dumps(saved).encode()).decode()}
+        puts.append(json.loads(base64.b64decode(body["content"]))); return {}
+    out = {}
+    # A stale tab that only knows USAR adds NFLX: NVDA and UUUU saved by another tab survive.
+    assert w.write_remote(["USAR", "NFLX"], "tok", http, added=["NFLX"], removed=[], result=out)[0]
+    assert puts[-1]["tickers"] == ["USAR", "NVDA", "UUUU", "NFLX"] and out["tickers"] == puts[-1]["tickers"] and puts[-1]["names"] == {"UUUU": "Energy Fuels"}
+    # An explicit removal removes only that ticker.
+    assert w.write_remote(["USAR"], "tok", http, added=[], removed=["NVDA"])[0]
+    assert puts[-1]["tickers"] == ["USAR", "UUUU"]
+    # Legacy call (no added/removed) still overwrites.
+    assert w.write_remote(["AAPL"], "tok", http)[0] and puts[-1]["tickers"] == ["AAPL"]
+    assert w.merge_lists([], ["A", "B"], [], ["B"]) == ["A"]
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

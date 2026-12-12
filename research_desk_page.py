@@ -2037,15 +2037,28 @@ def _sync_watchlist_tickers() -> None:
     """Save the ticker list to GitHub when it changed, so restarts and the nightly jobs can see it."""
     tickers = watchlist_store.clean(list((st.session_state.get("macro_added") or {}).keys()) + list(st.session_state.get("macro_unloaded") or []))
     last = st.session_state.get("macro_synced")
-    if tickers == (last or []) or (last is None and not tickers):
+    added_now = list(st.session_state.get("macro_pending_add") or [])
+    removed_now = list(st.session_state.get("macro_pending_remove") or [])
+    if not added_now and not removed_now and (tickers == (last or []) or (last is None and not tickers)):
         return
     token = _secret("WATCHLIST_GITHUB_TOKEN")
     if not token:
         return
     names = {t: _watchlist_row(snap).get("name") for t, snap in (st.session_state.get("macro_added") or {}).items()}
-    ok, message = watchlist_store.write_remote(tickers, token, names=names)
+    saved: dict = {}
+    # Merge with the saved list: only this session's own adds and removals are applied.
+    ok, message = watchlist_store.write_remote(tickers, token, names=names, added=added_now, removed=removed_now, result=saved)
     if ok:
-        st.session_state.macro_synced = tickers
+        merged = saved.get("tickers") or tickers
+        st.session_state.macro_synced = merged
+        st.session_state.macro_pending_add = set()
+        st.session_state.macro_pending_remove = set()
+        # Anything another tab saved comes into this one and loads on the next retry.
+        have = set((st.session_state.get("macro_added") or {})) | set(st.session_state.get("macro_unloaded") or [])
+        missing = [t for t in merged if t not in have]
+        if missing:
+            st.session_state.macro_unloaded = list(st.session_state.get("macro_unloaded") or []) + missing
+            st.session_state.macro_retry_at = 0
     else:
         st.warning(f"The watchlist is saved on this app but could not be synced to GitHub. {message}")
 
@@ -2186,6 +2199,8 @@ def _add_ticker(raw: str) -> None:
             st.error(str(exc))
             return
     st.session_state.macro_added[ticker] = snapshot
+    st.session_state.macro_pending_add = set(st.session_state.get("macro_pending_add") or set()) | {ticker}
+    st.session_state.macro_pending_remove = set(st.session_state.get("macro_pending_remove") or set()) - {ticker}
     _remember_watchlist()
     st.success(f"Added {ticker}. Blank fields were not published by the source.")
 
@@ -2204,7 +2219,7 @@ def _handle_remove_param() -> None:
     added = st.session_state.get("macro_added") or {}
     for ticker in list(added):
         if str(ticker).upper() == wanted:
-            _remove_ticker(ticker)
+            st.session_state.macro_confirm_remove = ticker  # ask first: a stray tap or a replayed link must not delete
     try:
         del st.query_params["remove"]
     except Exception:
@@ -2215,7 +2230,29 @@ def _remove_ticker(ticker: str) -> None:
     added = dict(st.session_state.get("macro_added") or {})
     added.pop(ticker, None)
     st.session_state.macro_added = added
+    st.session_state.macro_pending_remove = set(st.session_state.get("macro_pending_remove") or set()) | {ticker}
+    st.session_state.macro_pending_add = set(st.session_state.get("macro_pending_add") or set()) - {ticker}
     _remember_watchlist()
+
+
+def _confirm_remove(ticker: str) -> None:
+    _remove_ticker(ticker)
+    st.session_state.macro_confirm_remove = None
+
+
+def _cancel_remove() -> None:
+    st.session_state.macro_confirm_remove = None
+
+
+def _render_remove_confirm() -> None:
+    """A tap on a row's X only asks; nothing is removed until it is confirmed here."""
+    ticker = st.session_state.get("macro_confirm_remove")
+    if not ticker or ticker not in (st.session_state.get("macro_added") or {}):
+        return
+    st.warning(f"Remove {ticker} from your watchlist?")
+    yes, keep, _ = st.columns([1, 1, 4])
+    yes.button(f"Yes, remove {ticker}", key="macro_remove_yes", on_click=_confirm_remove, args=(ticker,))
+    keep.button("Keep it", key="macro_remove_no", on_click=_cancel_remove)
 
 
 def _search_box_body() -> None:
@@ -2322,7 +2359,7 @@ def _render_watchlist() -> None:
                 f"<td>{above_below(row.get('above50'))}</td><td>{above_below(row.get('above200'))}</td>"
                 f"<td>{bull_bear(row.get('weekly'))}</td><td>{bull_bear(row.get('daily'))}</td>"
                 f"<td class='md-mono'>{forward_pe}</td><td class='md-mono'>{_watchlist_earnings_cell(ticker, (added.get(ticker) or {}).get('earningsDate'), earn_stocks)}</td><td class='md-mono'>{html.escape(sentiment_cell)}</td>"
-                f"<td><a class='md-remove' href='{remove_href}' target='_self' title='Remove {html.escape(ticker)} from the watchlist' aria-label='Remove {html.escape(ticker)}'>✕</a></td></tr>"
+                f"<td><a class='md-remove' href='{remove_href}' target='_self' title='Remove {html.escape(ticker)} (asks to confirm)' aria-label='Remove {html.escape(ticker)}'>✕</a></td></tr>"
             )
         return _macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist">{header}{"".join(body_rows)}</table></div>'
 
@@ -2866,6 +2903,7 @@ def render_macro_desk() -> None:
     # back into the URL so the next page change carries it.
     _sync_theme()
     _handle_remove_param()
+    _render_remove_confirm()
     theme = st.radio("Theme", options=["Light", "Dark"], index=0 if _current_theme() == "Light" else 1, horizontal=True, key="macro_theme_radio")
     st.session_state.macro_theme = theme
     _set_theme_query_param(theme)

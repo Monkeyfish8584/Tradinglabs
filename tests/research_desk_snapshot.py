@@ -705,8 +705,18 @@ def test_watchlist_delete_is_a_link_at_the_end_of_each_row_and_removes_the_stock
     at2.run(timeout=60)
     assert not at2.exception
     table2 = next(m.value for m in at2.markdown if "md-watchlist" in m.value and "<table" in m.value)
-    assert "remove=NVDA" not in table2 and "remove=SAP" in table2
+    assert "remove=NVDA" in table2 and "remove=SAP" in table2  # a tap only asks: nothing is removed yet
     assert "remove" not in at2.query_params
+    assert any("Remove NVDA from your watchlist?" in w.value for w in at2.warning)
+    next(b for b in at2.button if b.label == "Keep it").click().run(timeout=60)
+    assert "remove=NVDA" in next(m.value for m in at2.markdown if "md-watchlist" in m.value and "<table" in m.value)
+    assert not [w for w in at2.warning if "Remove NVDA" in w.value]
+    at3 = AppTest.from_function(app)
+    at3.query_params["remove"] = "NVDA"
+    at3.run(timeout=60)
+    next(b for b in at3.button if b.label == "Yes, remove NVDA").click().run(timeout=60)
+    table3 = next(m.value for m in at3.markdown if "md-watchlist" in m.value and "<table" in m.value)
+    assert "remove=NVDA" not in table3 and "remove=SAP" in table3
 
 
 def test_house_trades_table_shows_matches_coverage_and_the_unavailable_state() -> None:
@@ -855,7 +865,7 @@ def test_watchlist_tickers_sync_to_github_only_when_changed_and_never_wipe_on_fa
 
         page._secret = lambda name: "tok" if os.environ.get("TL_TOKEN") else None
         saved = []
-        ws.write_remote = lambda tickers, token, http=None, names=None: (saved.append(list(tickers)) or True, "Saved.")
+        ws.write_remote = lambda tickers, token, http=None, names=None, **kw: (saved.append(list(tickers)) or True, "Saved.")
         st.session_state.macro_added = {"nvda": {}, "MSFT": {}} if os.environ.get("TL_HAVE") else {}
         if "macro_synced" not in st.session_state:
             st.session_state.macro_synced = None if os.environ.get("TL_UNREAD") else ["AAPL"]
@@ -1077,7 +1087,7 @@ def test_a_stock_that_fails_to_load_is_kept_on_the_saved_list_and_retried() -> N
         # The list that would be saved still includes the stock that failed to load.
         written = []
         page._secret = lambda name: "token"
-        page.watchlist_store.write_remote = lambda tickers, token, http=None, names=None: (written.append(tickers) or (True, ""))
+        page.watchlist_store.write_remote = lambda tickers, token, http=None, names=None, **kw: (written.append(tickers) or (True, ""))
         page._watchlist_row = lambda snap: {"name": "n"}
         st_state["macro_synced"] = ["NVDA", "USAR"]
         st_state["macro_added"] = {"NVDA": snap, "AAPL": snap}
