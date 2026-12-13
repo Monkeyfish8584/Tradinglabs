@@ -9,23 +9,32 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import breadth_history as bh
+import sectors as sec
 
 KEEP_SESSIONS = 270
 KEEP_WEEKS = 150
 
 
-def build_index(symbols, get_candles, workers=8):
+def build_index(symbols, get_candles, workers=8, sector_of=None, caps=None):
+    """Breadth days, plus sector_days when sector_of ({symbol: sector}) is given. Candles are fetched once per stock."""
     def one(sym):
         try:
-            return bh.daily_flags(get_candles(sym))
+            candles = get_candles(sym)
+            return bh.daily_flags(candles), sec.daily_returns(candles)
         except Exception:
             return None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, symbols))
-    ok = [r for r in results if r]
+    ok = [r[0] for r in results if r and r[0]]
     days = bh.aggregate(ok, len(symbols))[-KEEP_SESSIONS:]
-    return {"listed": len(symbols), "measured": len(ok), "days": days}
+    out = {"listed": len(symbols), "measured": len(ok), "days": days}
+    if sector_of:
+        returns = {sym: r[1] for sym, r in zip(symbols, results) if r and r[1]}
+        sector_days = sec.build_sector_days(returns, sector_of, caps, KEEP_SESSIONS)
+        if sector_days:
+            out["sector_days"] = sector_days
+    return out
 
 
 def build_weekly(symbols, get_weekly, workers=8):
@@ -44,15 +53,17 @@ def build_weekly(symbols, get_weekly, workers=8):
     return bh.aggregate(ok, len(symbols))[-KEEP_WEEKS:]
 
 
-def run(data, indices, get_symbols, get_candles, get_weekly=None):
+def run(data, indices, get_symbols, get_candles, get_weekly=None, get_sectors=None, caps=None):
     """indices: [ids]. Keeps the previous result for an index when this run measured under half of it."""
     out = data.setdefault("indices", {})
     for i in indices:
         symbols = get_symbols(i)
         if not symbols:
             continue
-        res = build_index(symbols, get_candles)
+        res = build_index(symbols, get_candles, sector_of=get_sectors(i) if get_sectors else None, caps=caps)
         if res["measured"] * 2 >= res["listed"] and res["days"]:
+            if "sector_days" not in res and (out.get(i) or {}).get("sector_days"):
+                res["sector_days"] = out[i]["sector_days"]  # keep yesterday's sector history if today's could not be built
             out[i] = res
         if get_weekly is not None and i in out:
             weeks = build_weekly(symbols, get_weekly)
@@ -66,17 +77,32 @@ def main():
     import research_desk_page as page
     from research_desk_quotes import fetch_candles, fetch_text
 
+    cons = {}
+
+    def constituents(i):
+        if i not in cons:
+            src = page.BREADTH_SOURCES.get(i)
+            try:
+                cons[i] = page.cached_constituents.__wrapped__(i) if src else {}
+            except Exception:
+                cons[i] = {}
+        return cons[i]
+
     def get_symbols(i):
-        src = page.BREADTH_SOURCES.get(i)
-        try:
-            return page.constituent_symbols(fetch_text(src["url"]), i) if src else []
-        except Exception:
-            return []
+        return constituents(i).get("symbols") or []
+
+    def get_sectors(i):
+        c = constituents(i)
+        return {s: sector for s, sector in zip(c.get("symbols") or [], c.get("sectors") or []) if sector}
+
+    import earnings_dates
+    payload, _ = earnings_dates.read_remote()
+    caps = {k: (v or {}).get("mcap") for k, v in (payload.get("stocks") or {}).items()}
 
     path = os.environ.get("DATA_FILE", "breadth_history.json")
     data = json.load(open(path)) if os.path.exists(path) else {}
     run(data, [m["id"] for m in page.MACRO_INDICES], get_symbols, lambda s: fetch_candles(s, interval="1d", span="2y"),
-        lambda s: fetch_candles(s, interval="1wk", span="5y"))
+        lambda s: fetch_candles(s, interval="1wk", span="5y"), get_sectors, caps)
     json.dump(data, open(path, "w"), separators=(",", ":"))
     print({k: (v["measured"], v["listed"], len(v["days"])) for k, v in data.get("indices", {}).items()})
 

@@ -69,6 +69,7 @@ import breadth_history
 import calendar_snapshot
 import earnings_dates
 import fundamentals
+import sectors
 import watchlist_store
 
 from macro_desk_insights import (
@@ -249,6 +250,7 @@ MACRO_CSS = """
 [class*="st-key-macro_event_"] button p { display: block; width: 100%; white-space: normal; text-align: left !important; line-height: 1.25; font-size: 0.82rem; }
 .md-hero .md-up, .md-hero .md-down { background: rgba(255,255,255,0.93); padding: 0.05rem 0.45rem; border-radius: 4px; font-weight: 700; }
 .md-hero .md-up { color: #15803d !important; } .md-hero .md-down { color: #b42318 !important; }
+.md-sect{font-size:0.78rem;margin-top:6px;line-height:1.3}.md-sect-k{display:inline-block;width:1.1em;opacity:0.6;font-weight:700}
 .md-earn{font-size:0.78rem;margin-top:6px;opacity:0.85;line-height:1.3}
 .md-logo { position: relative; display: inline-block; vertical-align: middle; margin-right: 8px; border-radius: 6px; overflow: hidden; background: #cbd5e1; color: #475569; font-weight: 700; text-align: center; flex: none; }
 .md-logo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #ffffff; border-radius: 6px; }
@@ -613,6 +615,92 @@ def _earnings_chip(index_id: str) -> str:
     return f'<div class="md-earn" title="Earnings in the next 7 days, same window as the red folder">Earnings this week: <b>{len(rows)}</b> · {names}{more}</div>'
 
 
+def build_sector_figure(days: list[dict], theme: str, mode: str, window: int):
+    """Sector history: a heatmap of daily moves, or cumulative lines over the window. None when there is too little."""
+    import plotly.graph_objects as go
+
+    days = days[-window:]
+    if len(days) < 5:
+        return None
+    dark = theme == "Dark"
+    present = [name for name in sectors.SECTORS if any(name in d["s"] for d in days)]
+    layout = dict(margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#e5e7eb" if dark else "#1f2937"))
+    if mode == "Daily moves":
+        z = [[(d["s"].get(name) or [None])[0] for d in days] for name in present]
+        fig = go.Figure(go.Heatmap(z=z, x=[d["date"] for d in days], y=[sectors.SHORT[n] for n in present], zmid=0, colorscale="RdYlGn",
+                                   colorbar=dict(title="%"), hovertemplate="%{y} %{x}: %{z:+.2f}%<extra></extra>"))
+        fig.update_layout(height=max(260, 28 * len(present) + 60), yaxis=dict(autorange="reversed"), **layout)
+        return fig
+    fig = go.Figure()
+    for name in present:
+        level, xs, ys = 100.0, [], []
+        for d in days:
+            cell = d["s"].get(name)
+            if cell:
+                level *= 1 + cell[0] / 100
+            xs.append(d["date"])
+            ys.append(round(level, 2))
+        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", name=sectors.SHORT[name], line=dict(width=2)))
+    fig.add_hline(y=100, line=dict(width=1, color="#9ca3af", dash="dot"))
+    fig.update_layout(height=320, yaxis=dict(title="Rebased to 100"), legend=dict(orientation="h", y=-0.2), **layout)
+    return fig
+
+
+def _sector_table_html(rows: list[dict], key: str) -> str:
+    values = [abs(r[key]) for r in rows if r.get(key) is not None]
+    top = max(values) if values else 1.0
+    body = []
+    for r in sorted(rows, key=lambda r: -(r[key] if r.get(key) is not None else -999)):
+        value = r.get(key)
+        if value is None:
+            bar, text = "", "—"
+        else:
+            width = min(abs(value) / top, 1) * 50 if top else 0
+            colour = "#15803d" if value >= 0 else "#b42318"
+            side = f"left:50%;width:{width:.1f}%" if value >= 0 else f"left:{50 - width:.1f}%;width:{width:.1f}%"
+            bar = f'<div style="position:relative;height:12px;background:rgba(128,128,128,0.18);border-radius:3px"><div style="position:absolute;top:0;bottom:0;{side};background:{colour};border-radius:3px"></div></div>'
+            text = f"{value:+.2f}%"
+        up = r.get("up_" + key)
+        body.append(f"<tr><td>{html.escape(r['sector'])}</td><td class='md-mono'>{text}</td><td style='min-width:160px'>{bar}</td><td class='md-mono'>{up if up is not None else '—'}/{r['n']} up</td></tr>")
+    return _macro_css(_current_theme()) + f'<div style="overflow-x:auto"><table class="md-watchlist"><tr><th>Sector</th><th>Move</th><th></th><th>Stocks up</th></tr>{"".join(body)}</table></div>'
+
+
+def _render_sector_section(index_id: str) -> None:
+    st.markdown("## Sector strength")
+    try:
+        moves = (cached_breadth(index_id) or {}).get("sector_moves") or {}
+    except Exception:
+        moves = {}
+    rows = moves.get("rows") or []
+    if not rows or not any(r.get("day") is not None for r in rows):
+        st.caption("Sector moves are not available right now: the constituent list or its sector labels could not be read.")
+        return
+    span = st.radio("Sector window", ["Day", "Week"], horizontal=True, key=f"sector_span_{index_id}", label_visibility="collapsed")
+    key = "day" if span == "Day" else "week"
+    read = sectors.steer(rows, key)
+    if read:
+        gap = f" Growth sectors are {read['gap']:+.2f} points against defensives." if read["gap"] is not None else ""
+        st.markdown(f"**{read['label']}** — {read['text']}.{gap}")
+    st.markdown(_sector_table_html(rows, key), unsafe_allow_html=True)
+    weighting = "market-cap weighted" if moves.get("weighted") else "equal weighted (market caps not saved yet)"
+    st.caption(f"Sector moves are {weighting}; Week is the last 5 sessions. Risk-on means growth sectors (tech, communication, discretionary, financials, industrials, materials) are beating defensives (staples, health care, utilities, real estate) by more than 0.3 points. Sectors with only one or two stocks are noisy.")
+    try:
+        days = cached_breadth_history(index_id).get("sector_days") or []
+    except Exception:
+        days = []
+    st.markdown("**Sector history**")
+    if len(days) < 5:
+        st.caption("Sector history is not available yet. The nightly job adds it on its next run.")
+        return
+    mode = st.radio("History view", ["Daily moves", "Cumulative"], horizontal=True, key=f"sector_hist_mode_{index_id}", label_visibility="collapsed")
+    windows = {"1 month": 21, "3 months": 63, "6 months": 126, "1 year": 252}
+    label = st.radio("History window", list(windows), index=1, horizontal=True, key=f"sector_hist_win_{index_id}", label_visibility="collapsed")
+    fig = build_sector_figure(days, _current_theme(), mode, windows[label])
+    if fig is not None:
+        st.plotly_chart(fig, use_container_width=True, key=f"sector_hist_{index_id}_{mode}_{label}")
+    st.caption(f"Daily sector moves to {days[-1]['date']}, using today's constituent list, sectors and weights for past days.")
+
+
 def _render_index_earnings(index_id: str) -> None:
     st.markdown("## Upcoming earnings — next 7 days")
     stocks = _earnings_stocks()
@@ -745,7 +833,15 @@ def cached_constituents(index_id: str) -> dict:
         page = fetch_text(source["url"])
     except Exception:
         return {"symbols": [], "names": []}
-    return {"symbols": constituent_symbols(page, index_id), "names": constituent_names(page, index_id)}
+    symbols = constituent_symbols(page, index_id)
+    try:
+        from research_desk_quotes import table_rows
+
+        labels = sectors.sector_labels(table_rows(page), index_id, len(symbols))
+    except Exception:
+        labels = []
+    mapped = [sectors.normalise(label) for label in labels] if len(labels) == len(symbols) else [None] * len(symbols)
+    return {"symbols": symbols, "names": constituent_names(page, index_id), "sectors": mapped}
 
 
 def session_extreme(last: dict | None, previous: dict | None) -> tuple[bool, bool]:
@@ -834,6 +930,8 @@ def load_macro_breadth(index_id: str, getter=None) -> dict:
             "above50": closes[-1] > average,
             "new_high": new_high,
             "new_low": new_low,
+            "chg_1d": (closes[-1] / closes[-2] - 1) * 100 if closes[-2] else None,
+            "chg_5d": (closes[-1] / closes[-6] - 1) * 100 if len(closes) >= 6 and closes[-6] else None,
         }
 
     if getter is None and len(symbols) > 1:
@@ -854,6 +952,13 @@ def load_macro_breadth(index_id: str, getter=None) -> dict:
         for position, item in enumerate(per_symbol)
         if item is not None
     ]
+    sector_by_symbol = dict(zip(cached_constituents(index_id).get("symbols") or [], cached_constituents(index_id).get("sectors") or []))
+    move_members = [
+        {"symbol": item["symbol"], "sector": sector_by_symbol.get(item["symbol"]), "chg_1d": item.get("chg_1d"), "chg_5d": item.get("chg_5d")}
+        for item in per_symbol
+        if item is not None
+    ]
+    summary["sector_moves"] = sectors.summarize(move_members, {k: (v or {}).get("mcap") for k, v in _earnings_stocks().items()})
     return summary
 
 
@@ -1139,6 +1244,32 @@ def _breadth_gauge(label: str, count: str, pct: float, colour: str, title: str) 
     )
 
 
+def _sector_move_text(row_list: list[dict], key: str) -> str:
+    top, bottom = sectors.leaders(row_list, key)
+    def one(r):
+        value = r[key]
+        return f"{html.escape(sectors.SHORT[r['sector']])} <span class='{'md-up' if value >= 0 else 'md-down'}'>{value:+.1f}%</span>"
+    parts = " ".join(one(r) for r in top)
+    if bottom and bottom[0][key] < 0:
+        parts += " · " + one(bottom[0])
+    return parts
+
+
+def _sector_card_html(breadth: dict) -> str:
+    """Two compact lines for an index card: the day's and the week's leading and lagging sectors, with a risk-on / risk-off read."""
+    moves = (breadth or {}).get("sector_moves") or {}
+    rows = moves.get("rows") or []
+    if not rows or not any(r.get("day") is not None for r in rows):
+        return ""
+    read = sectors.steer(rows, "day")
+    head = f"<b>{read['label']}</b> · {read['text']}" if read else "Sectors"
+    lines = f'<div class="md-sect" title="Sector moves today and over 5 sessions. Weighted by market cap when known.">{head}</div>'
+    lines += f'<div class="md-sect"><span class="md-sect-k">D</span> {_sector_move_text(rows, "day")}</div>'
+    if any(r.get("week") is not None for r in rows):
+        lines += f'<div class="md-sect"><span class="md-sect-k">W</span> {_sector_move_text(rows, "week")}</div>'
+    return lines
+
+
 def _strip_card(item: dict, data: dict, active: bool) -> str:
     label = item["label"]
     if not data.get("available"):
@@ -1178,7 +1309,7 @@ def _strip_card(item: dict, data: dict, active: bool) -> str:
         f'<div><a href="{href}" target="_self" style="text-decoration:none;color:inherit">'
         f'<span class="md-card-name">{flag_html(item["flag"])} {html.escape(label)}</span>'
         f'<span class="md-card-change {change_class}">{html.escape(change)}</span></a></div>'
-        f'<div class="md-pills">{pills}</div>{gauges}{_earnings_chip(item["id"])}</div>'
+        f'<div class="md-pills">{pills}</div>{gauges}{_sector_card_html(data.get("breadth") or {})}{_earnings_chip(item["id"])}</div>'
     )
 
 
@@ -1945,6 +2076,7 @@ def render_index_page(index_id: str, data: dict, calendar: dict | None) -> None:
     )
     st.caption("Trend: Bullish if the latest close is above the 50-period EMA and the 50 EMA is rising, otherwise Bearish (spec section 4).")
     _render_breadth_panel(index_id, info)
+    _render_sector_section(index_id)
     _render_index_earnings(index_id)
     left, right = st.columns(2)
     with left:
