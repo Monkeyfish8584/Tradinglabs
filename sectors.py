@@ -94,19 +94,33 @@ def summarize(members, caps=None):
 
 
 def steer(rows, key="day"):
-    """Risk-on / risk-off read: offensive sectors against defensive ones, and how many sectors are up."""
+    """Risk-on / risk-off read from one window ('day' or 'week').
+
+    Risk-on needs growth sectors beating defensives by more than 0.3 points, growth actually rising on average, and at least
+    half the sectors up. Risk-off is defensives clearly ahead. Growth ahead only because everything is falling is Mixed.
+    Returns {'label','text','short','note','gap','up','n'} or None when fewer than four sectors have data.
+    """
     have = [r for r in rows if r.get(key) is not None]
     if len(have) < 4:
         return None
     off = [r[key] for r in have if r["sector"] in OFFENSIVE]
     dfn = [r[key] for r in have if r["sector"] in DEFENSIVE]
+    n = len(have)
     up = sum(1 for r in have if r[key] > 0)
-    text = f"{up} of {len(have)} sectors up"
+    out = {"label": "Mixed", "text": f"{up} of {n} sectors up", "short": f"{up}/{n} up", "note": "", "gap": None, "up": up, "n": n}
     if not off or not dfn:
-        return {"label": "Mixed", "text": text, "gap": None}
+        return out
     gap = sum(off) / len(off) - sum(dfn) / len(dfn)
-    label = "Risk-on" if gap > 0.3 else "Risk-off" if gap < -0.3 else "Mixed"
-    return {"label": label, "text": text, "gap": gap}
+    out["gap"] = gap
+    off_avg = sum(off) / len(off)
+    if gap > 0.3:
+        if off_avg > 0 and up * 2 >= n:
+            out["label"] = "Risk-on"
+        else:
+            out["note"] = "growth is ahead of defensives, but only because it is falling less" if off_avg <= 0 else "growth is ahead of defensives, but fewer than half the sectors are up"
+    elif gap < -0.3:
+        out["label"] = "Risk-off"
+    return out
 
 
 def leaders(rows, key="day", n=2):

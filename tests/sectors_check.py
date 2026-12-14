@@ -79,7 +79,7 @@ def test_summarize_weighted_equal_and_missing():
 def test_steer_and_leaders():
     rows = [{"sector": s, "day": v} for s, v in [("Technology", 1.5), ("Financials", 1.0), ("Industrials", 0.8), ("Utilities", -0.4), ("Health Care", -0.2), ("Energy", 0.1)]]
     s = sc.steer(rows)
-    assert s["label"] == "Risk-on" and s["text"] == "4 of 6 sectors up"
+    assert s["label"] == "Risk-on" and s["text"] == "4 of 6 sectors up" and s["short"] == "4/6 up" and s["note"] == ""
     flipped = [dict(r, day=-r["day"]) for r in rows]
     assert sc.steer(flipped)["label"] == "Risk-off"
     flat = [dict(r, day=0.1) for r in rows]
@@ -87,6 +87,22 @@ def test_steer_and_leaders():
     assert sc.steer(rows[:3]) is None
     top, bottom = sc.leaders(rows)
     assert [r["sector"] for r in top] == ["Technology", "Financials"] and bottom[0]["sector"] == "Utilities"
+
+
+def test_risk_on_needs_growth_rising_and_breadth():
+    def mk(vals):
+        names = ["Technology", "Financials", "Industrials", "Utilities", "Health Care", "Consumer Staples", "Energy", "Materials", "Real Estate"]
+        return [{"sector": n, "day": v} for n, v in zip(names, vals)]
+    # Everything falling, growth falling less than defensives: ahead on the gap but not risk-on.
+    falling = sc.steer(mk([-0.2, -0.3, -0.2, -1.5, -1.2, -1.4, -3.0, -0.5, -1.0]))
+    assert falling["label"] == "Mixed" and "falling less" in falling["note"] and falling["up"] == 0
+    # Growth up and ahead, but under half the sectors up: not risk-on either.
+    narrow = sc.steer(mk([2.0, 1.5, 1.0, -0.5, -0.5, -0.5, -3.0, -2.0, -1.0]))
+    assert narrow["label"] == "Mixed" and "fewer than half" in narrow["note"] and narrow["up"] == 3
+    # Broad rally led by growth.
+    assert sc.steer(mk([2.0, 1.5, 1.0, 0.2, 0.3, 0.1, 0.5, 1.0, 0.2]))["label"] == "Risk-on"
+    # Defensives clearly ahead.
+    assert sc.steer(mk([-1.0, -0.8, -0.6, 0.8, 0.9, 0.7, -1.0, -0.5, 0.2]))["label"] == "Risk-off"
 
 
 def test_history_and_returns():

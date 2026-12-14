@@ -11,7 +11,9 @@ BREADTH = {"sector_moves": {"rows": ROWS, "weighted": True}}
 
 def test_card_lines():
     html = page._sector_card_html(BREADTH)
-    assert "Risk-on" in html and "4 of 6 sectors up" in html and "Tech" in html and "+1.4%" in html and "Util" in html and ">W<" in html.replace("</span>", "<").replace('class="md-sect-k">', ">") or "md-sect-k" in html
+    assert html.count(">Risk-on</b>") == 2 and "4/6 up" in html and "Tech" in html and "+1.4%" in html and "Util" in html  # a read for the day and one for the week
+    falling = [dict(r, day=-abs(r["day"]) - 0.1, week=-abs(r["week"]) - 0.1) for r in ROWS]
+    assert ">Risk-on</b>" not in page._sector_card_html({"sector_moves": {"rows": falling}})
     assert page._sector_card_html({}) == "" and page._sector_card_html({"sector_moves": {"rows": []}}) == ""
     card = page._strip_card(page.MACRO_INDICES[0], {"available": True, "change_pct": 0.5, "breadth": dict(BREADTH, ready=True, listed=10, above50=5, new_highs=2, new_lows=1)}, False)
     assert "md-sect" in card

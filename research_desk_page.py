@@ -680,10 +680,11 @@ def _render_sector_section(index_id: str) -> None:
     read = sectors.steer(rows, key)
     if read:
         gap = f" Growth sectors are {read['gap']:+.2f} points against defensives." if read["gap"] is not None else ""
-        st.markdown(f"**{read['label']}** — {read['text']}.{gap}")
+        note = f" Note: {read['note']}." if read["note"] else ""
+        st.markdown(f"**{read['label']}** — {read['text']}.{gap}{note}")
     st.markdown(_sector_table_html(rows, key), unsafe_allow_html=True)
     weighting = "market-cap weighted" if moves.get("weighted") else "equal weighted (market caps not saved yet)"
-    st.caption(f"Sector moves are {weighting}; Week is the last 5 sessions. Risk-on means growth sectors (tech, communication, discretionary, financials, industrials, materials) are beating defensives (staples, health care, utilities, real estate) by more than 0.3 points. Sectors with only one or two stocks are noisy.")
+    st.caption(f"Sector moves are {weighting}; Week is the last 5 sessions. Risk-on means growth sectors (tech, communication, discretionary, financials, industrials, materials) are beating defensives (staples, health care, utilities, real estate) by more than 0.3 points, are rising on average, and at least half the sectors are up. Risk-off means defensives are clearly ahead. Growth ahead only because everything is falling reads as Mixed. Sectors with only one or two stocks are noisy.")
     try:
         days = cached_breadth_history(index_id).get("sector_days") or []
     except Exception:
@@ -1256,14 +1257,19 @@ def _sector_move_text(row_list: list[dict], key: str) -> str:
 
 
 def _sector_card_html(breadth: dict) -> str:
-    """Two compact lines for an index card: the day's and the week's leading and lagging sectors, with a risk-on / risk-off read."""
+    """Compact card lines: a risk-on / risk-off read for the day and for the week, then each window's leaders and laggards."""
     moves = (breadth or {}).get("sector_moves") or {}
     rows = moves.get("rows") or []
     if not rows or not any(r.get("day") is not None for r in rows):
         return ""
-    read = sectors.steer(rows, "day")
-    head = f"<b>{read['label']}</b> · {read['text']}" if read else "Sectors"
-    lines = f'<div class="md-sect" title="Sector moves today and over 5 sessions. Weighted by market cap when known.">{head}</div>'
+    reads = []
+    for key, tag in (("day", "D"), ("week", "W")):
+        read = sectors.steer(rows, key)
+        if read:
+            note = f" ({read['note']})" if read["note"] else ""
+            reads.append((key, f"<span class='md-sect-k'>{tag}</span> <b title='{html.escape(read['text'] + note)}'>{read['label']}</b> · {read['short']}"))
+    head = " &nbsp; ".join(text for _, text in reads) or "Sectors"
+    lines = f'<div class="md-sect" title="Risk-on needs growth sectors beating defensives, rising on average, with at least half the sectors up. Weighted by market cap when known.">{head}</div>'
     lines += f'<div class="md-sect"><span class="md-sect-k">D</span> {_sector_move_text(rows, "day")}</div>'
     if any(r.get("week") is not None for r in rows):
         lines += f'<div class="md-sect"><span class="md-sect-k">W</span> {_sector_move_text(rows, "week")}</div>'
