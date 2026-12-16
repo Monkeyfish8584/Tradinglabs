@@ -91,7 +91,38 @@ def latest_summary(data):
         row = {"listed": v.get("listed")}
         row.update({k: last.get(k) for k in LATEST_KEYS})
         row["prev"] = {k: prev.get(k) for k in LATEST_KEYS} if prev else None
+        row["risk"] = risk_reads(v.get("sector_days") or [])
         out["indices"][i] = row
+    return out
+
+
+def risk_reads(sector_days, week=5):
+    """Risk-on / risk-off for the last session and the last ``week`` sessions, from the daily sector history.
+
+    The same sectors.steer rule as the desk's cards. The week move compounds each sector's daily moves. Returns
+    {'day': {'label','short','date'}, 'week': {...}} with a window left out when steer has too little data.
+    """
+    if not sector_days:
+        return {}
+    last = sector_days[-1]
+    recent = sector_days[-week:]
+    rows = []
+    for name in sec.SECTORS:
+        day = (last.get("s") or {}).get(name)
+        moves = [(d.get("s") or {}).get(name) for d in recent]
+        wk = None
+        if all(m for m in moves):
+            growth = 1.0
+            for m in moves:
+                growth *= 1 + m[0] / 100
+            wk = (growth - 1) * 100
+        if day or wk is not None:
+            rows.append({"sector": name, "day": day[0] if day else None, "week": wk})
+    out = {}
+    for key in ("day", "week"):
+        read = sec.steer(rows, key)
+        if read:
+            out[key] = {"label": read["label"], "short": read["short"], "date": last.get("date")}
     return out
 
 
