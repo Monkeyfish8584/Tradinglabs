@@ -33,11 +33,13 @@ jobs:
       - name: Publish data branch
         run: |
           cp work/breadth_history.json /tmp/breadth_history.json
+          cp work/breadth_latest.json /tmp/breadth_latest.json
           git config user.name "breadth-bot"
           git config user.email "breadth-bot@users.noreply.github.com"
           git checkout --orphan breadth-data-new
           git rm -rf . >/dev/null 2>&1 || true
           cp /tmp/breadth_history.json breadth_history.json
-          git add breadth_history.json
+          cp /tmp/breadth_latest.json breadth_latest.json
+          git add breadth_history.json breadth_latest.json
           git commit -qm "Breadth history $(date -u +%F)"
           git push -f origin breadth-data-new:breadth-data

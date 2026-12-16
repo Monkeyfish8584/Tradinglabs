@@ -1,6 +1,8 @@
 """Nightly breadth history: for each index, recompute about a year of daily breadth from constituent
 candles and write breadth_history.json. Needs the repo requirements installed (it reuses the app's
 constituent-list parsing). Recomputed in full each night, so there is no state to corrupt.
+Also writes breadth_latest.json beside it: the latest and previous session per index, small enough
+for the phone widget to read.
 Environment: DATA_FILE.
 """
 import json, os, sys
@@ -13,6 +15,7 @@ import sectors as sec
 
 KEEP_SESSIONS = 270
 KEEP_WEEKS = 150
+LATEST_KEYS = ("date", "n", "above50", "highs", "lows")
 
 
 def build_index(symbols, get_candles, workers=8, sector_of=None, caps=None):
@@ -73,6 +76,25 @@ def run(data, indices, get_symbols, get_candles, get_weekly=None, get_sectors=No
     return data
 
 
+def latest_summary(data):
+    """The latest and previous breadth session per index: {'generated_at', 'indices': {id: {...}}}.
+
+    Counts only, as in the history: n is how many constituents were measured that session, listed how
+    many the index has. 'prev' is None when there is only one session.
+    """
+    out = {"generated_at": data.get("generated_at"), "indices": {}}
+    for i, v in (data.get("indices") or {}).items():
+        days = (v or {}).get("days") or []
+        if not days:
+            continue
+        last, prev = days[-1], (days[-2] if len(days) > 1 else None)
+        row = {"listed": v.get("listed")}
+        row.update({k: last.get(k) for k in LATEST_KEYS})
+        row["prev"] = {k: prev.get(k) for k in LATEST_KEYS} if prev else None
+        out["indices"][i] = row
+    return out
+
+
 def main():
     import research_desk_page as page
     from research_desk_quotes import fetch_candles, fetch_text
@@ -104,6 +126,8 @@ def main():
     run(data, [m["id"] for m in page.MACRO_INDICES], get_symbols, lambda s: fetch_candles(s, interval="1d", span="2y"),
         lambda s: fetch_candles(s, interval="1wk", span="5y"), get_sectors, caps)
     json.dump(data, open(path, "w"), separators=(",", ":"))
+    latest_path = os.path.join(os.path.dirname(path) or ".", "breadth_latest.json")
+    json.dump(latest_summary(data), open(latest_path, "w"), separators=(",", ":"))
     print({k: (v["measured"], v["listed"], len(v["days"])) for k, v in data.get("indices", {}).items()})
 
 
