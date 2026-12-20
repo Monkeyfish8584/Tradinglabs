@@ -975,7 +975,7 @@ def load_weekly_breadth(index_id: str, getter=None) -> dict:
 
     def one(symbol: str) -> dict | None:
         try:
-            candles = fetch_candles(symbol, interval="1wk", span="2y", getter=get)
+            candles = breadth_history.merge_same_week(fetch_candles(symbol, interval="1wk", span="2y", getter=get))
         except Exception:
             return None
         closes = [float(c["close"]) for c in candles if isinstance(c.get("close"), (int, float)) and not isinstance(c.get("close"), bool)]

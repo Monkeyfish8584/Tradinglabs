@@ -155,7 +155,7 @@ def main():
     path = os.environ.get("DATA_FILE", "breadth_history.json")
     data = json.load(open(path)) if os.path.exists(path) else {}
     run(data, [m["id"] for m in page.MACRO_INDICES], get_symbols, lambda s: fetch_candles(s, interval="1d", span="2y"),
-        lambda s: fetch_candles(s, interval="1wk", span="5y"), get_sectors, caps)
+        lambda s: bh.merge_same_week(fetch_candles(s, interval="1wk", span="5y")), get_sectors, caps)
     json.dump(data, open(path, "w"), separators=(",", ":"))
     latest_path = os.path.join(os.path.dirname(path) or ".", "breadth_latest.json")
     json.dump(latest_summary(data), open(latest_path, "w"), separators=(",", ":"))

@@ -70,6 +70,19 @@ def test_health_panel_renders_and_formats():
     page._render_health_and_valuation("SHEL.L", {}, "£")
 
 
+def test_weekly_breadth_ignores_yahoos_extra_latest_day_bar():
+    import json
+    page.cached_constituents = lambda i: {"symbols": ["UP"], "names": []}
+    # 54 weekly bars rising 1 a week, then Yahoo's extra bar for Friday sitting inside the last real week's range.
+    rows = [(1700000000 + k * 604800, 100 + k) for k in range(54)]
+    last_ts = rows[-1][0] + 4 * 86400  # same calendar week as the last real bar
+    rows.append((last_ts, rows[-1][1] - 0.5))
+    body = json.dumps({"chart": {"result": [{"timestamp": [r[0] for r in rows], "indicators": {"quote": [{"close": [r[1] for r in rows],
+        "high": [r[1] + (3 if i < 54 else -0.2) for i, r in enumerate(rows)], "low": [r[1] - 1 if i < 54 else r[1] + 0.2 for i, r in enumerate(rows)]}]}}]}})
+    res = page.load_weekly_breadth("x", getter=lambda url: body)
+    assert res["new_highs"] == 1, res  # the real last week's high beats the week before; the extra bar must not hide that
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

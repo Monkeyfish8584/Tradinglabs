@@ -76,6 +76,24 @@ def test_nightly_adds_weekly_history_and_skips_it_when_thin():
     assert "weekly_days" not in data["indices"]["x"]
 
 
+def test_merge_same_week_folds_yahoos_extra_latest_day_bar():
+    weekly = [
+        {"date": "2026-12-07", "close": 100.0, "high": 105.0, "low": 95.0},
+        {"date": "2026-12-14", "close": 101.0, "high": 110.0, "low": 96.0},   # the real weekly bar
+        {"date": "2026-12-18", "close": 103.0, "high": 104.0, "low": 100.0},  # extra bar for Friday, same week
+    ]
+    merged = bh.merge_same_week(weekly)
+    assert [c["date"] for c in merged] == ["2026-12-07", "2026-12-14"]
+    assert merged[1]["high"] == 110.0 and merged[1]["low"] == 96.0 and merged[1]["close"] == 103.0
+    assert weekly[1]["close"] == 101.0  # input untouched
+    # Before: the extra bar sat inside the week's range, so 0 new highs and 0 new lows. After: compared with last week.
+    flags = bh.daily_flags([{"date": f"2026-{(i // 4) + 1:02d}-{(i % 4) * 7 + 1:02d}", "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i} for i in range(60)])
+    assert flags
+    assert bh.merge_same_week([]) == [] and len(bh.merge_same_week(weekly[:2])) == 2
+    odd = [{"close": 1.0}, {"date": "bad", "close": 2.0}]
+    assert len(bh.merge_same_week(odd)) == 2  # unreadable dates pass through
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

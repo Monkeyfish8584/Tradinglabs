@@ -65,3 +65,33 @@ def steer(series, window=5, lookback=20, band=3.0):
     change = now - then
     label = "Rising" if change > band else "Falling" if change < -band else "Steady"
     return {"label": label, "now": now, "then": then, "change": change}
+
+
+def merge_same_week(candles):
+    """One candle per calendar week. Yahoo's weekly series can end with an extra bar for the latest day, dated in the same
+    week as the real weekly bar. Comparing those two says nothing about the week, so they are merged: first date kept,
+    highest high, lowest low, last close.
+    """
+    from datetime import date
+
+    out = []
+    last_week = None
+    for c in candles:
+        try:
+            iso = date.fromisoformat(str(c["date"])[:10]).isocalendar()
+            week = (iso[0], iso[1])
+        except (KeyError, ValueError):
+            out.append(c)
+            last_week = None
+            continue
+        if out and week == last_week:
+            prev = dict(out[-1])
+            prev["high"] = max(v for v in (prev.get("high"), c.get("high")) if isinstance(v, (int, float))) if any(isinstance(v, (int, float)) for v in (prev.get("high"), c.get("high"))) else prev.get("high")
+            prev["low"] = min(v for v in (prev.get("low"), c.get("low")) if isinstance(v, (int, float))) if any(isinstance(v, (int, float)) for v in (prev.get("low"), c.get("low"))) else prev.get("low")
+            if isinstance(c.get("close"), (int, float)):
+                prev["close"] = c["close"]
+            out[-1] = prev
+        else:
+            out.append(dict(c))
+        last_week = week
+    return out
