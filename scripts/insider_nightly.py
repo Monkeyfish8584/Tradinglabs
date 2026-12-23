@@ -3,7 +3,8 @@
 Reads each completed day's EDGAR daily form index, downloads each new Form 4 / 4/A submission, keeps
 open-market purchases and writes insider_buys.json. Resumable: a day is only marked done when fully
 read. Polite: about 8 requests/second at most (SEC limit is 10), real contact in the User-Agent.
-Environment: DATA_FILE, INITIAL_DAYS (default 30), MAX_DOCS (default 8000), KEEP_DAYS (default 180).
+A refused or failed download is an error, never a holiday: a day only counts as a holiday when the
+SEC's own folder listing leaves it out. Environment: SEC_CONTACT_EMAIL (required), DATA_FILE, INITIAL_DAYS (default 30), MAX_DOCS (default 8000), KEEP_DAYS (default 180).
 """
 import json, os, re, sys, time
 import urllib.request, urllib.error
@@ -13,7 +14,8 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from macro_desk_insights import parse_form4
 
-UA = "Tradinglabs MacroDesk personal research (github.com/Monkeyfish8584/tradinglabs)"
+DAILY = "https://www.sec.gov/Archives/edgar/daily-index"
+DATA_VERSION = 2  # version 1 files marked refused days as done, so their days are read again
 INDEX_LINE = re.compile(r"^(4/A|4)\s+(.*?)\s+(\d{3,10})\s+(\d{8})\s+(edgar/data/\S+\.txt)\s*$")
 XML_DOC = re.compile(r"<ownershipDocument>.*?</ownershipDocument>", re.S)
 
@@ -87,57 +89,98 @@ def business_days(start, end):
         d += timedelta(days=1)
 
 
+class FetchError(Exception):
+    """The SEC could not be read (refused, rate limited, server error or network)."""
+
+
+def user_agent(email):
+    email = (email or "").strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        sys.exit("SEC_CONTACT_EMAIL is missing or not an email address. Add it as a GitHub Actions secret.")
+    return f"Tradinglabs MacroDesk {email}"
+
+
 def get(url, state):
+    """Text of ``url``, None when it does not exist (404). Raises FetchError for anything else."""
+    why = "unknown error"
     for attempt in range(3):
         time.sleep(0.125)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            req = urllib.request.Request(url, headers={"User-Agent": state["ua"]})
             with urllib.request.urlopen(req, timeout=60) as r:
-                state["fail_streak"] = 0
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            if e.code in (403, 429):
+            why = f"HTTP {e.code}"
+            if e.code in (403, 429) and attempt < 2:
                 time.sleep(30 * (attempt + 1))
-        except Exception:
-            pass
-    state["fail_streak"] = state.get("fail_streak", 0) + 1
-    return None
+        except Exception as e:
+            why = type(e).__name__
+    raise FetchError(f"{why} for {url}")
+
+
+def listed_days(day, fetch):
+    """ISO dates with a form index in the SEC folder for ``day``'s quarter."""
+    text = fetch(f"{DAILY}/{day.year}/QTR{(day.month - 1) // 3 + 1}/index.json")
+    if text is None:
+        return set()  # the quarter's folder does not exist yet
+    try:
+        names = [i.get("name", "") for i in json.loads(text)["directory"]["item"]]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise FetchError("the SEC folder listing was not readable")
+    found = (re.match(r"form\.(\d{4})(\d\d)(\d\d)\.", n) for n in names)
+    return {"-".join(m.groups()) for m in found if m}
 
 
 def run(data, today, fetch, max_docs=8000, initial_days=30, keep_days=180):
-    """Process missing completed days into data. ``fetch(url)`` returns text, None (404) or raises."""
+    """Process missing completed days into data. Returns None, or the reason it stopped early.
+
+    ``fetch(url)`` returns text, None (404) or raises FetchError.
+    """
+    if data.get("version") != DATA_VERSION:
+        data["days_done"] = []
+        data["version"] = DATA_VERSION
     done = set(data.get("days_done", []))
-    start = today - timedelta(days=initial_days)
-    used = 0
-    aborted = False
-    for day in business_days(start, today - timedelta(days=1)):
-        iso = day.isoformat()
-        if iso in done:
-            continue
-        q = (day.month - 1) // 3 + 1
-        idx = fetch(f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{q}/form.{day:%Y%m%d}.idx")
-        if idx is None:
-            done.add(iso)  # no index for that day (holiday)
-            continue
-        entries = parse_index(idx)
-        if used + len(entries) > max_docs and used > 0:
-            break
-        new = []
-        for e in entries:
-            text = fetch(f"https://www.sec.gov/Archives/{e['path']}")
-            used += 1
-            if text is None:
-                if fetch.state.get("fail_streak", 0) >= 5:
-                    aborted = True
-                    break
-                continue
-            new += buys_from_submission(text, e)
-        if aborted:
-            break
-        data["buys"] = dedupe(data.get("buys", []) + new)
-        done.add(iso)
+    used, missed, problem = 0, 0, None
+    days = [d for d in business_days(today - timedelta(days=initial_days), today - timedelta(days=1))
+            if d.isoformat() not in done]
+    try:
+        listed = set()
+        for first in {(d.year, (d.month - 1) // 3): d for d in days}.values():
+            listed |= listed_days(first, fetch)
+        for day in days:
+            iso = day.isoformat()
+            if iso not in listed:
+                if any(other > iso for other in listed):
+                    done.add(iso)  # later days are published and this one is not: a holiday
+                continue  # otherwise not published yet, so try again next time
+            idx = fetch(f"{DAILY}/{day.year}/QTR{(day.month - 1) // 3 + 1}/form.{day:%Y%m%d}.idx")
+            entries = parse_index(idx or "")
+            if not entries:
+                raise FetchError(f"no Form 4 filings could be read from the {iso} index")
+            if used + len(entries) > max_docs and used > 0:
+                break
+            new, streak, day_missed = [], 0, 0
+            for e in entries:
+                used += 1
+                try:
+                    text = fetch(f"https://www.sec.gov/Archives/{e['path']}")
+                    streak = 0
+                except FetchError:
+                    streak += 1
+                    if streak >= 5:
+                        raise
+                    text = None
+                if text is None:
+                    day_missed += 1
+                    continue
+                new += buys_from_submission(text, e)
+            data["buys"] = dedupe(data.get("buys", []) + new)
+            missed += day_missed
+            done.add(iso)
+    except FetchError as e:
+        problem = str(e)
     cutoff = (today - timedelta(days=keep_days)).isoformat()
     data["buys"] = sorted((b for b in data.get("buys", []) if b["filed"] >= cutoff),
                           key=lambda b: (b["filed"], b["traded"]), reverse=True)
@@ -145,24 +188,21 @@ def run(data, today, fetch, max_docs=8000, initial_days=30, keep_days=180):
     data["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     data["coverage"] = {"days_from": min(data["days_done"]) if data["days_done"] else None,
                         "days_to": max(data["days_done"]) if data["days_done"] else None,
-                        "buys": len(data["buys"]), "docs_read_this_run": used}
-    return aborted
+                        "buys": len(data["buys"]), "docs_read_this_run": used,
+                        "docs_missed_this_run": missed}
+    return problem
 
 
 def main():
     path = os.environ.get("DATA_FILE", "insider_buys.json")
     data = json.load(open(path)) if os.path.exists(path) else {"buys": [], "days_done": []}
-    st = {"fail_streak": 0}
-
-    def fetch(url):
-        return get(url, st)
-    fetch.state = st
-    aborted = run(data, datetime.now(timezone.utc).date(), fetch,
+    st = {"ua": user_agent(os.environ.get("SEC_CONTACT_EMAIL"))}
+    problem = run(data, datetime.now(timezone.utc).date(), lambda url: get(url, st),
                   int(os.environ.get("MAX_DOCS", "8000")), int(os.environ.get("INITIAL_DAYS", "30")),
                   int(os.environ.get("KEEP_DAYS", "180")))
     json.dump(data, open(path, "w"), separators=(",", ":"))
-    print(data["coverage"], "aborted" if aborted else "ok")
-    sys.exit(1 if aborted else 0)
+    print(data["coverage"], f"STOPPED EARLY: {problem}" if problem else "ok")
+    sys.exit(1 if problem else 0)
 
 
 if __name__ == "__main__":
