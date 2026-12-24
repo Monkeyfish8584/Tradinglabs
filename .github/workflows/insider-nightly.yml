@@ -25,6 +25,7 @@ jobs:
         id: run
         env:
           DATA_FILE: work/insider_buys.json
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
         run: python3 scripts/insider_nightly.py
         continue-on-error: true
       - name: Publish data branch
